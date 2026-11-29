@@ -101,9 +101,21 @@
         document.body.append(box);
         box.focus();
     }
-    function slide(item, index, total) {
+    // Copy Media Link on a card names the post itself, never the file a
+    // provider served: X and Instagram can point at the slide.
+    function slideLink(post, item, index, total) {
+        const postUrl = safeUrl(post.url);
+        if (!postUrl) return null;
+        const url = new URL(postUrl);
+        if (post.site === "twitter" && /\/status\/\d+$/.test(url.pathname)) url.pathname += `/${item.type === "video" ? "video" : "photo"}/${index + 1}`;
+        else if (post.site === "instagram" && total > 1) url.searchParams.set("img_index", String(index + 1));
+        return url.href;
+    }
+    function slide(post, item, index, total) {
         const node = el("div", "lowcord-social-slide", { role: "group", ariaRoleDescription: "slide", ariaLabel: `${index + 1} of ${total}` });
         const src = mediaUrl(item.src), poster = mediaUrl(item.poster);
+        const link = slideLink(post, item, index, total);
+        if (link) node.dataset.lowcordMediaLink = link;
         const picture = source => {
             const image = el("img", "", { src: source, alt: item.alt ?? "", loading: "lazy", decoding: "async" });
             image.addEventListener("click", () => openLightbox(source, item.alt));
@@ -130,7 +142,7 @@
         root.style.setProperty("--lowcord-social-ratio", String(ratio));
         const track = el("div", "lowcord-social-track", { tabIndex: 0, role: "region", ariaRoleDescription: "carousel",
             ariaLabel: items.length > 1 ? `${items.length} media items` : "Media" });
-        items.forEach((item, index) => track.append(slide(item, index, items.length)));
+        items.forEach((item, index) => track.append(slide(post, item, index, items.length)));
         root.append(track);
         // Without the post's own sizes, the first item sets the frame once
         // it loads, rather than boxing a tall photo into a square.

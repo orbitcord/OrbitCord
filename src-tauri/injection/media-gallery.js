@@ -598,8 +598,20 @@
         }
         return null;
     }
+    function shownSlideLink(card) {
+        const track = card.querySelector(".lowcord-social-track");
+        const slides = track?.children ?? [];
+        const shown = slides[Math.min(slides.length - 1, Math.round(track?.scrollLeft / Math.max(1, track?.clientWidth)))];
+        return shown?.dataset.lowcordMediaLink ?? null;
+    }
     function mediaLink(target) {
-        const accessories = target instanceof Element ? target.closest('[id^="message-accessories-"]') : null;
+        if (!(target instanceof Element)) return null;
+        // OrbitCord's social cards sit beside Discord's accessories, and their
+        // media load through lowcord-media://; anywhere on a card names the
+        // slide it shows.
+        const card = target.closest(".lowcord-social-card");
+        if (card) return shownSlideLink(card);
+        const accessories = target.closest('[id^="message-accessories-"]');
         if (!accessories || target.closest('[class*="reactions_"]')) return null;
         const embedded = embedMediaLink(target, accessories);
         if (embedded) return embedded;
@@ -617,7 +629,7 @@
         const id = download ? 'message-lowcord-download-video' : 'message-lowcord-copy-media';
         if (menu.querySelector(`#${id}`)) return;
         // Beside Copy Text, the other copy items; any plain item otherwise.
-        const model = ["#message-copy-text", "#message-copy-link", '[role="menuitem"]:not([id*="quickreact"])']
+        const model = ["#message-copy-text", "#message-actions-copy-text", "#message-copy-link", "#message-actions-copy-link", '[role="menuitem"]:not([id*="quickreact"])']
             .map(selector => menu.querySelector(selector)).find(Boolean);
         if (!model) return;
         const item = model.cloneNode(true);
@@ -678,18 +690,36 @@
         }
         return null;
     }
+    // The hover toolbar's More button opens the same menu with no media under
+    // the pointer: a message with one photo or video offers that one. A card
+    // carousel offers the slide it shows.
+    function onlyMediaLink(row) {
+        const links = new Set();
+        for (const card of row.querySelectorAll(".lowcord-social-card")) {
+            const link = shownSlideLink(card);
+            if (link) links.add(link);
+        }
+        const accessories = row.querySelector('[id^="message-accessories-"]');
+        for (const media of accessories?.querySelectorAll("video, img") ?? []) {
+            // A native embed a card replaced is hidden, and names the same post.
+            if (media.matches(skipImages) || media.closest("[data-lowcord-social-hidden]")) continue;
+            const link = mediaLink(media);
+            if (link) links.add(link);
+            if (links.size > 1) return null;
+        }
+        return links.size === 1 ? [...links][0] : null;
+    }
     let mediaMenuRequest = 0;
-    window.addEventListener("contextmenu", event => {
+    function offerMediaMenu(link, video) {
         const request = ++mediaMenuRequest;
         document.querySelectorAll('#message-lowcord-copy-media, #message-lowcord-download-video').forEach(item => item.remove());
-        const link = extensions.enabled('copyMediaLink') && mediaLink(event.target);
-        const video = extensions.enabled('downloadVideos') && videoLink(event.target);
         if (!link && !video) return;
         // The menu renders within a few frames of the click.
         let frames = 0;
         const look = () => {
             if (request !== mediaMenuRequest) return;
-            const menu = document.querySelector('#message[role="menu"]');
+            // Right-click opens #message; the toolbar's More button, #message-actions.
+            const menu = document.querySelector('#message[role="menu"], #message-actions[role="menu"]');
             if (menu) {
                 if (link && extensions.enabled('copyMediaLink')) addMenuItem(menu, link);
                 if (video && extensions.enabled('downloadVideos')) addMenuItem(menu, video, true);
@@ -699,6 +729,14 @@
         // Let Discord replace/reuse its previous menu before adding actions
         // for this target; otherwise a second right-click can keep old URLs.
         requestAnimationFrame(() => requestAnimationFrame(look));
+    }
+    window.addEventListener("contextmenu", event => offerMediaMenu(
+        extensions.enabled('copyMediaLink') && mediaLink(event.target),
+        extensions.enabled('downloadVideos') && videoLink(event.target)), true);
+    document.addEventListener("click", event => {
+        if (!extensions.enabled('copyMediaLink') || !(event.target instanceof Element)) return;
+        const row = event.target.closest('[class*="buttonContainer_"]')?.closest('[id^="chat-messages-"]');
+        if (row) offerMediaMenu(onlyMediaLink(row), null);
     }, true);
 
     window.Lowcord.mediaGallery = { open, close: closePane, toggle, timing, get isOpen() { return Boolean(pane); } };

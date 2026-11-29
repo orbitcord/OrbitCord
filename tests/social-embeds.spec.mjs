@@ -615,6 +615,103 @@ test.describe('chat cards', () => {
         await expect(page.locator('#chat-messages-987654-7 article.embedWrapper_test')).toBeHidden();
     });
 
+    test('right-clicking a card photo adds Copy Media Link with the post’s own link', async ({ page }) => {
+        await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+        await page.evaluate(post => {
+            addRow('8', post);
+            // Discord's own menu: rendered a frame after the click, closed by Escape.
+            window.addEventListener('contextmenu', event => {
+                event.preventDefault();
+                requestAnimationFrame(() => {
+                    document.querySelector('#message')?.remove();
+                    document.body.insertAdjacentHTML('beforeend', `<div id="message" role="menu" style="position:fixed;top:0;left:0;z-index:60">
+                        <div class="item_test" role="menuitem" id="message-copy-text"><div class="label_test">Copy Text</div></div></div>`);
+                });
+            });
+            document.addEventListener('keydown', event => { if (event.key === 'Escape') document.querySelector('#message')?.remove(); });
+        }, post);
+        const card = page.locator('#chat-messages-987654-8 .lowcord-social-card');
+        const item = page.locator('#message').getByRole('menuitem', { name: 'Copy Media Link' });
+        await card.locator('.lowcord-social-slide img').first().click({ button: 'right' });
+        await item.click();
+        // The link that was posted, not the file the provider served.
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('https://www.reddit.com/r/pics/comments/abc/two/');
+        // Anywhere on the card offers the slide it shows: its title, header or footer.
+        for (const part of ['.lowcord-social-title', '.lowcord-social-header', '.lowcord-social-footer']) {
+            await page.evaluate(() => navigator.clipboard.writeText(''));
+            await card.locator(part).click({ button: 'right' });
+            await item.click();
+            expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('https://www.reddit.com/r/pics/comments/abc/two/');
+        }
+        // A message without media gets no item.
+        await page.evaluate(() => addRow('9', 'just text'));
+        await page.locator('#message-content-9').click({ button: 'right' });
+        await expect(page.locator('#message-copy-text')).toHaveCount(1);
+        await expect(item).toHaveCount(0);
+        await page.keyboard.press('Escape');
+
+        // The hover toolbar's More button opens the same menu, for the slide shown.
+        await page.evaluate(() => {
+            // The More button's menu is #message-actions, not the right-click #message.
+            const openMenu = () => requestAnimationFrame(() => {
+                document.querySelector('#message-actions')?.remove();
+                document.body.insertAdjacentHTML('beforeend', `<div id="message-actions" role="menu" style="position:fixed;top:0;left:0;z-index:60">
+                    <div class="item_test" role="menuitem" id="message-actions-copy-text"><div class="label_test">Copy Text</div></div></div>`);
+            });
+            const row = document.querySelector('#chat-messages-987654-8');
+            row.firstElementChild.insertAdjacentHTML('afterbegin', '<div class="buttonContainer_test"><div role="button" id="more-8">More</div></div>');
+            row.querySelector('#more-8').addEventListener('click', openMenu);
+        });
+        await card.locator('.lowcord-social-track').evaluate(track => track.scrollTo({ left: 0, behavior: 'instant' }));
+        await expect(card.locator('.lowcord-social-count')).toHaveText('1 / 3');
+        await page.locator('#more-8').click();
+        await page.locator('#message-actions').getByRole('menuitem', { name: 'Copy Media Link' }).click();
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('https://www.reddit.com/r/pics/comments/abc/two/');
+    });
+
+    test('card slides link to their X photo or video, Instagram slide, or else the post', async ({ page }) => {
+        const links = async (site, url) => {
+            await page.evaluate(([site, url]) => {
+                window.__LOWCORD_NATIVE__.socialPost = async () => ({ site, service: site, url, title: 'Post',
+                    media: [{ type: 'image', src: `${location.origin}/media/sample.png` }, { type: 'video', src: `${location.origin}/media/sample.mp4` }] });
+                document.querySelectorAll('[id^="chat-messages-"]').forEach(row => row.remove());
+                addRow(String(Math.random()).slice(2, 10), url);
+            }, [site, url]);
+            await expect(page.locator('.lowcord-social-slide')).toHaveCount(2);
+            return page.locator('.lowcord-social-slide').evaluateAll(slides => slides.map(slide => slide.dataset.lowcordMediaLink ?? null));
+        };
+        expect(await links('twitter', 'https://x.com/someone/status/123')).toEqual(['https://x.com/someone/status/123/photo/1', 'https://x.com/someone/status/123/video/2']);
+        expect(await links('instagram', 'https://www.instagram.com/p/CODE/')).toEqual(['https://www.instagram.com/p/CODE/?img_index=1', 'https://www.instagram.com/p/CODE/?img_index=2']);
+        expect(await links('reddit', 'https://www.reddit.com/r/pics/comments/xyz/t/')).toEqual(['https://www.reddit.com/r/pics/comments/xyz/t/', 'https://www.reddit.com/r/pics/comments/xyz/t/']);
+    });
+
+    test('the More button offers Copy Media Link only when the message has one photo or video', async ({ page }) => {
+        await page.evaluate(() => {
+            // The More button's menu is #message-actions, not the right-click #message.
+            const openMenu = () => requestAnimationFrame(() => {
+                document.querySelector('#message-actions')?.remove();
+                document.body.insertAdjacentHTML('beforeend', `<div id="message-actions" role="menu" style="position:fixed;top:0;left:0;z-index:60">
+                    <div class="item_test" role="menuitem" id="message-actions-copy-text"><div class="label_test">Copy Text</div></div></div>`);
+            });
+            for (const [id, count] of [['20', 1], ['21', 2]]) {
+                addRow(id, 'photos');
+                const row = document.querySelector(`#chat-messages-987654-${id}`);
+                const accessories = row.querySelector('[id^="message-accessories-"]');
+                accessories.replaceChildren();
+                for (let n = 0; n < count; n++) accessories.insertAdjacentHTML('beforeend', `<div class="imageWrapper_test">
+                    <a class="originalLink_test" href="https://cdn.discordapp.com/attachments/1/${id}/${n}.png"></a><img src="${location.origin}/media/sample.png"></div>`);
+                row.firstElementChild.insertAdjacentHTML('afterbegin', `<div class="buttonContainer_test"><div role="button" id="more-${id}">More</div></div>`);
+                row.querySelector(`#more-${id}`).addEventListener('click', openMenu);
+            }
+        });
+        const item = page.locator('#message-actions').getByRole('menuitem', { name: 'Copy Media Link' });
+        await page.locator('#more-20').click();
+        await expect(item).toHaveCount(1);
+        await page.locator('#more-21').click();
+        await expect(page.locator('#message-actions-copy-text')).toHaveCount(1);
+        await expect(item).toHaveCount(0);
+    });
+
     test('a failed lookup keeps Discord’s native embed', async ({ page }) => {
         await page.evaluate(() => { window.__LOWCORD_NATIVE__.socialPost = async () => null; });
         await page.evaluate(post => addRow('5', post), post);
