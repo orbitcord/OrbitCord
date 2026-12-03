@@ -31,6 +31,13 @@ test.beforeEach(async ({ page }) => {
     });
 });
 
+async function pauseFixtureClock(page) {
+    const start = Date.now();
+    await page.clock.install({ time: start });
+    // Leave room for the browser call before pausing the running clock.
+    await page.clock.pauseAt(start + 60_000);
+}
+
 test('a slow channel does not block deletion from later search pages', async ({ page }) => {
     await page.evaluate(() => {
         deletion.target = { channelId: '500', guildId: '900', guildName: 'Fixture' };
@@ -53,9 +60,7 @@ test('a slow channel does not block deletion from later search pages', async ({ 
 });
 
 test('subsecond rate-limit delays do not become a one-second pause', async ({ page }) => {
-    await page.clock.install();
-    // Advance cooldowns explicitly; browser-call wall time must not spend them.
-    await page.clock.pauseAt(new Date());
+    await pauseFixtureClock(page);
     await page.evaluate(() => {
         deletion.messages = [{ id: '100', channel_id: '500', author: { id: '1' } }];
         let attempts = 0;
@@ -105,9 +110,7 @@ test('lookahead is bounded and Stop settles active requests without draining que
 });
 
 test('mixed-case rate-limit headers pause the channel until its quota resets', async ({ page }) => {
-    await page.clock.install();
-    // Advance cooldowns explicitly; browser-call wall time must not spend them.
-    await page.clock.pauseAt(new Date());
+    await pauseFixtureClock(page);
     await page.evaluate(() => {
         deletion.messages = [200, 100].map(id => ({ id: String(id), channel_id: '500', author: { id: '1' } }));
         deletion.del = async url => {
@@ -124,9 +127,7 @@ test('mixed-case rate-limit headers pause the channel until its quota resets', a
 });
 
 test('a global Retry-After header pauses discovery as well as deletion', async ({ page }) => {
-    await page.clock.install();
-    // Advance cooldowns explicitly; browser-call wall time must not spend them.
-    await page.clock.pauseAt(new Date());
+    await pauseFixtureClock(page);
     await page.evaluate(() => {
         deletion.messages = Array.from({ length: 30 }, (_, i) => ({ id: String(1000 - i), channel_id: '500', author: { id: '1' } }));
         let attempts = 0;
@@ -149,9 +150,7 @@ test('a global Retry-After header pauses discovery as well as deletion', async (
 });
 
 test('indexing follows a supplied retry delay instead of always waiting three seconds', async ({ page }) => {
-    await page.clock.install();
-    // Advance cooldowns explicitly; browser-call wall time must not spend them.
-    await page.clock.pauseAt(new Date());
+    await pauseFixtureClock(page);
     await page.evaluate(() => {
         const get = Lowcord.RestAPI.get;
         let attempts = 0;
@@ -168,9 +167,7 @@ test('indexing follows a supplied retry delay instead of always waiting three se
 });
 
 test('Stop interrupts a long cooldown and leaves no delayed requests behind', async ({ page }) => {
-    await page.clock.install();
-    // Advance cooldowns explicitly; browser-call wall time must not spend them.
-    await page.clock.pauseAt(new Date());
+    await pauseFixtureClock(page);
     await page.evaluate(() => {
         deletion.messages = [{ id: '100', channel_id: '500', author: { id: '1' } }];
         deletion.del = async () => { throw { status: 429, body: { global: true, retry_after: 30 } }; };
@@ -186,9 +183,7 @@ test('Stop interrupts a long cooldown and leaves no delayed requests behind', as
 });
 
 test('missing retry information uses the fallback instead of retrying immediately', async ({ page }) => {
-    await page.clock.install();
-    // Advance cooldowns explicitly; browser-call wall time must not spend them.
-    await page.clock.pauseAt(new Date());
+    await pauseFixtureClock(page);
     await page.evaluate(() => {
         deletion.messages = [{ id: '100', channel_id: '500', author: { id: '1' } }];
         let attempts = 0;
@@ -205,9 +200,7 @@ test('missing retry information uses the fallback instead of retrying immediatel
 });
 
 test('a 1200-message DM overlaps request latency only within reported quota', async ({ page }) => {
-    await page.clock.install();
-    // Advance cooldowns explicitly; browser-call wall time must not spend them.
-    await page.clock.pauseAt(new Date());
+    await pauseFixtureClock(page);
     await page.evaluate(() => {
         deletion.messages = Array.from({ length: 1200 }, (_, i) => ({ id: String(20000 - i), channel_id: '500', author: { id: '1' } }));
         deletion.active = 0; deletion.maxActive = 0; deletion.rateLimited = 0;
@@ -231,9 +224,7 @@ test('a 1200-message DM overlaps request latency only within reported quota', as
 });
 
 test('DM rounds handle out-of-order quota responses without exceeding the bucket', async ({ page }) => {
-    await page.clock.install();
-    // Advance cooldowns explicitly; browser-call wall time must not spend them.
-    await page.clock.pauseAt(new Date());
+    await pauseFixtureClock(page);
     await page.evaluate(() => {
         deletion.messages = Array.from({ length: 30 }, (_, i) => ({ id: String(1000 - i), channel_id: '500', author: { id: '1' } }));
         deletion.rateLimited = 0; deletion.active = 0; deletion.maxActive = 0;
@@ -257,9 +248,7 @@ test('DM rounds handle out-of-order quota responses without exceeding the bucket
 });
 
 test('DM deletion stays sequential when quota headers are missing', async ({ page }) => {
-    await page.clock.install();
-    // Advance cooldowns explicitly; browser-call wall time must not spend them.
-    await page.clock.pauseAt(new Date());
+    await pauseFixtureClock(page);
     await page.evaluate(() => {
         deletion.messages = Array.from({ length: 40 }, (_, i) => ({ id: String(1000 - i), channel_id: '500', author: { id: '1' } }));
         deletion.active = 0; deletion.maxActive = 0;
@@ -276,9 +265,7 @@ test('DM deletion stays sequential when quota headers are missing', async ({ pag
 });
 
 test('Stop waits for the active DM round and does not start another', async ({ page }) => {
-    await page.clock.install();
-    // Advance cooldowns explicitly; browser-call wall time must not spend them.
-    await page.clock.pauseAt(new Date());
+    await pauseFixtureClock(page);
     await page.evaluate(() => {
         deletion.messages = Array.from({ length: 40 }, (_, i) => ({ id: String(1000 - i), channel_id: '500', author: { id: '1' } }));
         deletion.active = 0;
@@ -302,9 +289,7 @@ test('Stop waits for the active DM round and does not start another', async ({ p
 });
 
 test('a throttled DM falls back to sequential deletion after its active round', async ({ page }) => {
-    await page.clock.install();
-    // Advance cooldowns explicitly; browser-call wall time must not spend them.
-    await page.clock.pauseAt(new Date());
+    await pauseFixtureClock(page);
     await page.evaluate(() => {
         deletion.messages = Array.from({ length: 40 }, (_, i) => ({ id: String(1000 - i), channel_id: '500', author: { id: '1' } }));
         deletion.active = 0; deletion.maxAfterCooldown = 0;
@@ -534,7 +519,7 @@ test('history verification shows channel and message progress while no deletions
 });
 
 test('history pages use available read quota instead of a fixed delay', async ({ page }) => {
-    await page.clock.install(); await page.clock.pauseAt(new Date());
+    await pauseFixtureClock(page);
     await reactionFixture(page);
     await page.evaluate(() => {
         deletion.messages = [];
@@ -590,7 +575,7 @@ test('completed history checks belong only to the account that ran them', async 
 });
 
 test('history paging waits for an exhausted read quota to reset', async ({ page }) => {
-    await page.clock.install(); await page.clock.pauseAt(new Date());
+    await pauseFixtureClock(page);
     await reactionFixture(page);
     await page.evaluate(() => {
         deletion.messages = [];
@@ -693,4 +678,138 @@ test('reaction progress separates counts and keeps long scope names inside the b
     await bar.getByRole('button', { name: 'Stop' }).click();
     await page.evaluate(async () => { deletion.releaseHistory(); await deletion.done; });
     await expect(bar).toHaveCount(0);
+});
+
+test('recent history stops at the 24-hour recency window for real snowflakes and still deletes recent unindexed messages', async ({ page }) => {
+    const result = await page.evaluate(async () => {
+        const EPOCH = 1420070400000n;
+        const snowflake = (msAgo, seq = 0n) => (((BigInt(Date.now() - msAgo) - EPOCH) << 22n) + seq).toString();
+        const ownOld = { id: snowflake(10 * 86_400_000), channel_id: '500', author: { id: '1' } };
+        const ownRecent = { id: snowflake(60_000), channel_id: '500', author: { id: '1' } };
+        deletion.messages = [ownOld];
+        // 1 recent own message + 120 messages from 3 days ago (outside 24h window)
+        const history = [
+            ownRecent,
+            ...Array.from({ length: 120 }, (_, i) => ({
+                id: snowflake(3 * 86_400_000 + i * 1000, BigInt(i)),
+                channel_id: '500',
+                author: { id: '2' },
+            })),
+        ];
+        deletion.pages = [];
+        const get = Lowcord.RestAPI.get;
+        Lowcord.RestAPI.get = async request => {
+            if (request.url === '/channels/500/messages') {
+                deletion.pages.push(request.query);
+                return { body: history.filter(m => BigInt(m.id) < BigInt(request.query.before)).slice(0, 100) };
+            }
+            return get(request);
+        };
+        return Lowcord.massDelete.start({ channelId: '500', channelName: 'Fixture' }, 'channel');
+    });
+    expect(result).toMatchObject({ deleted: 2, failed: false, incomplete: false });
+    // Stops after page 1 because oldest message on page 1 is older than 24h.
+    expect(await page.evaluate(() => deletion.pages.length)).toBe(1);
+    await expect(page.locator('.lowcord-purge-bar')).toHaveCount(0);
+    await expect(page.locator('.lowcord-toast')).toContainText('Deleted 2 messages');
+    await expect(page.locator('.lowcord-toast')).toContainText('Finished cleaning Fixture');
+});
+
+test('server cleanup skips unreadable, empty, and inactive channels without false incomplete warnings', async ({ page }) => {
+    const result = await page.evaluate(async () => {
+        const EPOCH = 1420070400000n;
+        const snowflake = msAgo => ((BigInt(Date.now() - msAgo) - EPOCH) << 22n).toString();
+        const oldSnowflake = snowflake(5 * 86_400_000);
+        const recentSnowflake = snowflake(60_000);
+        const store = Lowcord.store;
+        Lowcord.store = name => {
+            if (name === 'ChannelStore') return {
+                getChannel: id => ({ id, guild_id: '900', last_message_id: id === '502' ? null : oldSnowflake }),
+            };
+            if (name === 'PermissionStore') return {
+                can: (_bit, channel) => channel.id !== '504',
+            };
+            return store(name);
+        };
+        deletion.messages = [{ id: oldSnowflake, channel_id: '500', author: { id: '1' } }];
+        deletion.historyChannels = [];
+        const get = Lowcord.RestAPI.get;
+        Lowcord.RestAPI.get = async request => {
+            if (request.url === '/guilds/900/channels') {
+                return { body: [
+                    { id: '500', type: 0, last_message_id: oldSnowflake },      // at boundary -> skip
+                    { id: '501', type: 0, last_message_id: recentSnowflake },   // recent -> check
+                    { id: '502', type: 0, last_message_id: null },              // empty -> skip
+                    { id: '503', type: 0, last_message_id: oldSnowflake },      // inactive >24h -> skip
+                    { id: '504', type: 0, last_message_id: recentSnowflake },   // unreadable -> skip
+                ] };
+            }
+            if (request.url === '/guilds/900/threads/active') return { body: { threads: [] } };
+            if (request.url.endsWith('/messages')) {
+                const ch = request.url.split('/')[2];
+                deletion.historyChannels.push(ch);
+                return { body: ch === '501' ? [{ id: recentSnowflake, channel_id: '501', author: { id: '1' } }] : [] };
+            }
+            return get(request);
+        };
+        return Lowcord.massDelete.start({ channelId: '500', guildId: '900', channelName: '#general', guildName: 'Server' }, 'server');
+    });
+    expect(result).toMatchObject({ deleted: 2, failed: false, incomplete: false });
+    expect(await page.evaluate(() => deletion.historyChannels)).toEqual(['501']);
+    await expect(page.locator('.lowcord-purge-bar')).toHaveCount(0);
+});
+
+test('stuck 202 indexing falls back to full history scan instead of spinning forever', async ({ page }) => {
+    const result = await page.evaluate(async () => {
+        const EPOCH = 1420070400000n;
+        const oldSnowflake = ((BigInt(Date.now() - 10 * 86_400_000) - EPOCH) << 22n).toString();
+        Lowcord.massDelete.pacing.maxIndexingAttempts = 2;
+        deletion.indexingCalls = 0;
+        const get = Lowcord.RestAPI.get;
+        Lowcord.RestAPI.get = async request => {
+            if (request.url.endsWith('/search')) {
+                deletion.indexingCalls++;
+                return { status: 202, body: { retry_after: 0 } };
+            }
+            if (request.url === '/channels/500/messages') {
+                return { body: [{ id: oldSnowflake, channel_id: '500', author: { id: '1' } }] };
+            }
+            return get(request);
+        };
+        return Lowcord.massDelete.start({ channelId: '500', channelName: 'Fixture' }, 'channel');
+    });
+    expect(result).toMatchObject({ deleted: 1, failed: false });
+    expect(await page.evaluate(() => deletion.indexingCalls)).toBe(3);
+    await expect(page.locator('.lowcord-purge-bar')).toHaveCount(0);
+    await expect(page.locator('.lowcord-toast')).toContainText('Deleted 1 message');
+});
+
+test('persistent 429 rate limits stop cleanly and remove the spinner instead of hanging forever', async ({ page }) => {
+    const result = await page.evaluate(async () => {
+        Lowcord.massDelete.pacing.maxRateLimitRetries = 2;
+        const get = Lowcord.RestAPI.get;
+        Lowcord.RestAPI.get = async request => {
+            if (request.url.endsWith('/search')) throw { status: 429, body: { retry_after: 0.001 } };
+            return get(request);
+        };
+        return Lowcord.massDelete.start({ channelId: '500', channelName: 'Fixture' }, 'channel');
+    });
+    expect(result).toMatchObject({ deleted: 0, failed: true });
+    await expect(page.locator('.lowcord-purge-bar')).toHaveCount(0);
+    await expect(page.locator('.lowcord-toast')).toContainText('Discord did not respond');
+});
+
+test('archived or inaccessible channels skip remaining queued messages without redundant delete requests', async ({ page }) => {
+    const result = await page.evaluate(async () => {
+        deletion.messages = Array.from({ length: 5 }, (_, i) => ({ id: String(1000 - i), channel_id: '500', author: { id: '1' } }));
+        deletion.delCalls = 0;
+        deletion.del = async () => {
+            deletion.delCalls++;
+            throw { status: 400, body: { code: 50083 } };
+        };
+        return Lowcord.massDelete.start({ channelId: '500', channelName: 'Fixture' }, 'channel');
+    });
+    expect(result).toMatchObject({ deleted: 0, skipped: 5, failed: false });
+    expect(await page.evaluate(() => deletion.delCalls)).toBe(1);
+    await expect(page.locator('.lowcord-purge-bar')).toHaveCount(0);
 });
