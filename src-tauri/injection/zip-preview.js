@@ -66,6 +66,10 @@
         if (found.size > MAX_DIRECTORY) throw new Error("Zip directory too large");
         if (found.offset + found.size > fileSize) throw new Error("Corrupt zip");
         const bytes = found.size ? await fetchRange(found.offset, found.offset + found.size - 1) : new Uint8Array(0);
+        const native = typeof window !== "undefined" && window.__LOWCORD_NATIVE__;
+        if (native?.zipParseEntries && bytes.byteLength > 0) {
+            try { return await native.zipParseEntries(bytes, found.count); } catch { /* fall back to JS */ }
+        }
         return parseEntries(bytes, found.count);
     }
     async function readEntry(fetchRange, entry) {
@@ -78,6 +82,12 @@
         if (!entry.compressed) return new Uint8Array(0);
         const data = await fetchRange(start, start + entry.compressed - 1);
         if (entry.method === 0) return data;
+        const native = typeof window !== "undefined" && window.__LOWCORD_NATIVE__;
+        if (native?.zipInflateRaw) {
+            try { return new Uint8Array(await native.zipInflateRaw(data, MAX_FILE)); } catch (err) {
+                if (/Too large|Corrupt/.test(err?.message)) throw err;
+            }
+        }
         const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
         const out = new Uint8Array(await new Response(stream).arrayBuffer());
         if (out.length > MAX_FILE) throw new Error("Too large");

@@ -2,6 +2,7 @@ const { randomBytes } = require('node:crypto');
 const links = require('./social-links.cjs');
 const { mux, muxToFile } = require('./mp4-mux.cjs');
 const { createMediaCache } = require('./media-cache.cjs');
+const { loadAddon } = require('./native-addon.cjs');
 
 // Reads public post data for OrbitCord's social cards and video uploads.
 // Requests never carry Discord credentials, cookies or message text.
@@ -85,6 +86,14 @@ function createSocialPosts(fetchPage = fetch, cacheOptions, timings, { compress 
         : entities[name.toLowerCase()] ?? whole);
     // Every value of each meta property, in document order.
     function metadata(html) {
+        const addon = loadAddon();
+        if (addon && typeof addon.parseHtmlMetadata === 'function') {
+            const parsed = addon.parseHtmlMetadata(html);
+            return {
+                get: key => parsed[key]?.find(value => value.trim()) ?? parsed[key]?.[0] ?? null,
+                all: key => parsed[key] ?? [],
+            };
+        }
         const values = new Map();
         for (const [tag] of html.matchAll(/<(?:meta|link)\b[^>]*>/gi)) {
             const attribute = name => {
@@ -848,6 +857,12 @@ function createSocialPosts(fetchPage = fetch, cacheOptions, timings, { compress 
                 const choice = streams.videos.find(item => item.height && item.height <= 480) ?? streams.videos.at(-1);
                 const video = join(directory, 'video.mp4'), audio = join(directory, 'audio.mp4'), output = join(directory, 'playable.mp4');
                 const limit = 80 * 1024 * 1024;
+                const addon = fetchPage === fetch ? loadAddon() : null;
+                if (addon && typeof addon.downloadAndMuxMp4 === 'function') {
+                    const result = await addon.downloadAndMuxMp4(choice.url, streams.audio || null, output, limit);
+                    signal.throwIfAborted();
+                    return { path: output, size: result.size };
+                }
                 const transfers = new AbortController();
                 const transferSignal = AbortSignal.any([signal, transfers.signal]);
                 const videoWork = downloadFile(choice.url, video, limit, transferSignal).catch(error => { transfers.abort(); throw error; });

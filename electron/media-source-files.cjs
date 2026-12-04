@@ -5,6 +5,7 @@ const { mkdtemp, open, rm, stat, readdir } = require('node:fs/promises');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { compressVideo, compressImage, compressGif } = require('./video-compress.cjs');
+const { loadAddon } = require('./native-addon.cjs');
 const fail = code => Object.assign(new Error(code), { code });
 const CHUNK = 1024 * 1024, MAX_SOURCE = 2 * 1024 ** 3;
 
@@ -30,6 +31,12 @@ async function publicURL(value) {
     return url.href;
 }
 function identify(bytes) {
+    const addon = loadAddon();
+    if (addon && typeof addon.sniffMediaHeader === 'function') {
+        const res = addon.sniffMediaHeader(bytes);
+        if (!res) throw fail('unsupported-media');
+        return res;
+    }
     if (bytes.length >= 12 && bytes.toString('ascii',4,8) === 'ftyp') {
         const brand=bytes.toString('ascii',8,12);
         if(['avif','avis'].includes(brand))return {type:'image/avif',ext:'avif'};
@@ -163,6 +170,25 @@ function createSourceFiles({ directory = tmpdir(), validateURL = publicURL, comp
     async function playlist(job,value,file,depth=0) {
         if (depth > 3) throw fail('invalid-playlist');
         const {text,url} = await small(job,value);
+        const addon = loadAddon();
+        if (addon && typeof addon.parseHlsPlaylist === 'function') {
+            let parsed;
+            try { parsed = addon.parseHlsPlaylist(text, url); }
+            catch (err) { throw fail(err.message); }
+            if (parsed.kind === 'master' && parsed.variants.length) {
+                const under = parsed.variants.filter(v => v.rate > 0 && v.rate <= 2_800_000).sort((a, b) => b.rate - a.rate);
+                const chosen = under[0] || parsed.variants.sort((a, b) => (a.rate || Infinity) - (b.rate || Infinity))[0];
+                if (chosen.audioUrl && !job.audioInput) {
+                    const audioPath = join(job.folder, 'input.audio');
+                    const audioFile = await open(audioPath, 'wx', 0o600);
+                    try { await playlist(job, chosen.audioUrl, audioFile, depth + 1); job.audioInput = audioPath; }
+                    finally { await audioFile.close(); }
+                }
+                return playlist(job, chosen.url, file, depth + 1);
+            }
+            for (const segment of parsed.segments) { const {response} = await request(job,segment); await writeResponse(job,response,file); }
+            return;
+        }
         if (!text.trimStart().startsWith('#EXTM3U')) throw fail('invalid-playlist');
         const lines = text.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
         if(lines.some(line=>/^#EXT-X-(?:KEY|SESSION-KEY):/.test(line)&&!/^#EXT-X-(?:KEY|SESSION-KEY):METHOD=NONE(?:,|$)/.test(line)))throw fail('protected-stream');

@@ -30,18 +30,24 @@ export async function prepare(release = false, { platform = process.platform, ar
     const native = join(output, release ? `native-${os}-${arch}` : 'native');
     await mkdir(native, { recursive: true });
     const executable = `lowcord-native${platform === 'win32' ? '.exe' : ''}`;
-    // Replace the inode atomically. Truncating a running, code-signed Mach-O
-    // can leave macOS's executable/signature cache pointing at stale pages.
-    const staged = join(native, `${executable}.${process.pid}.tmp`);
-    await copyFile(join(target, ...(cross ? [triple] : []), release ? 'release' : 'debug', executable), staged);
-    await nativeTargets.validateNative(staged, platform, arch);
-    await rename(staged, join(native, executable));
+    const cdylib = platform === 'darwin' ? 'liblowcord_native.dylib' : platform === 'win32' ? 'lowcord_native.dll' : 'liblowcord_native.so';
+    const addon = 'lowcord-native.node';
+    const copyAtomic = async (src, dst, validate = true) => {
+        // Replace the inode atomically. Truncating a running, code-signed Mach-O
+        // can leave macOS's executable/signature cache pointing at stale pages.
+        const staged = `${dst}.${process.pid}.tmp`;
+        await copyFile(src, staged);
+        if (validate) await nativeTargets.validateNative(staged, platform, arch);
+        await rename(staged, dst);
+    };
+    const outDir = join(target, ...(cross ? [triple] : []), release ? 'release' : 'debug');
+    await copyAtomic(join(outDir, executable), join(native, executable));
+    await copyAtomic(join(outDir, cdylib), join(native, addon));
     if (!cross && release) {
         const devNative = join(output, 'native');
         await mkdir(devNative, { recursive: true });
-        const devStaged = join(devNative, `${executable}.${process.pid}.tmp`);
-        await copyFile(join(native, executable), devStaged);
-        await rename(devStaged, join(devNative, executable));
+        await copyAtomic(join(native, executable), join(devNative, executable), false);
+        await copyAtomic(join(native, addon), join(devNative, addon), false);
     }
     await buildPreload({ release });
 }
@@ -165,6 +171,11 @@ if (process.isMainFrame && location.protocol !== 'data:') {
         captureRegion: rect => ipcRenderer.invoke('lowcord:capture-region', rect),
         copyImage: bytes => ipcRenderer.invoke('lowcord:copy-image', bytes),
         saveImage: (bytes, name) => ipcRenderer.invoke('lowcord:save-image', bytes, name),
+        stitchImages: frames => ipcRenderer.invoke('lowcord:stitch-images', frames),
+        editImage: (bytes, spec) => ipcRenderer.invoke('lowcord:edit-image', bytes, spec),
+        planIsoMediaScrub: bytes => ipcRenderer.invoke('lowcord:plan-iso-scrub', bytes),
+        zipParseEntries: (bytes, count) => ipcRenderer.invoke('lowcord:zip-parse', bytes, count),
+        zipInflateRaw: (bytes, maxBytes) => ipcRenderer.invoke('lowcord:zip-inflate', bytes, maxBytes),
         downloadMedia: url => ipcRenderer.invoke('lowcord:download-media', url),
         downloadDroppedImage: url => ipcRenderer.invoke('lowcord:download-dropped-image', url),
         paste: plain => ipcRenderer.invoke('lowcord:paste', plain === true),

@@ -890,6 +890,41 @@ function registerIpc() {
         await writeFile(filePath, bytes);
         return true;
     });
+    ipcMain.handle('lowcord:stitch-images', async (event, frames) => {
+        assertSender(event);
+        if (!Array.isArray(frames) || !frames.length || frames.length > 64) throw new Error('Invalid image frames');
+        const addon = require('./native-addon.cjs').loadAddon();
+        if (!addon?.stitchPngVertical) throw new Error('Native stitch unavailable');
+        return addon.stitchPngVertical(frames);
+    });
+    ipcMain.handle('lowcord:edit-image', async (event, bytes, spec) => {
+        assertSender(event);
+        if (!(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > 64 * 1024 * 1024) throw new Error('Invalid image');
+        const addon = require('./native-addon.cjs').loadAddon();
+        if (!addon?.editImage) throw new Error('Native edit unavailable');
+        return addon.editImage(bytes, JSON.stringify(spec ?? {}));
+    });
+    ipcMain.handle('lowcord:plan-iso-scrub', (event, bytes) => {
+        assertSender(event);
+        if (!(bytes instanceof Uint8Array) || bytes.byteLength > 64 * 1024 * 1024) throw new Error('Invalid media bytes');
+        const addon = require('./native-addon.cjs').loadAddon();
+        if (!addon?.planIsoMediaScrub) throw new Error('Native ISO scrubber unavailable');
+        return addon.planIsoMediaScrub(bytes);
+    });
+    ipcMain.handle('lowcord:zip-parse', (event, bytes, count) => {
+        assertSender(event);
+        if (!(bytes instanceof Uint8Array) || bytes.byteLength > 8 * 1024 * 1024) throw new Error('Invalid zip directory');
+        const addon = require('./native-addon.cjs').loadAddon();
+        if (!addon?.zipParseEntries) throw new Error('Native zip parser unavailable');
+        return addon.zipParseEntries(bytes, count);
+    });
+    ipcMain.handle('lowcord:zip-inflate', (event, bytes, maxBytes) => {
+        assertSender(event);
+        if (!(bytes instanceof Uint8Array) || bytes.byteLength > 2 * 1024 * 1024) throw new Error('Invalid deflate payload');
+        const addon = require('./native-addon.cjs').loadAddon();
+        if (!addon?.inflateRaw) throw new Error('Native inflate unavailable');
+        return addon.inflateRaw(bytes, maxBytes);
+    });
     ipcMain.handle('lowcord:updates-status', event => { assertSender(event); return updates().snapshot(); });
     ipcMain.handle('lowcord:updates-check', event => { assertSender(event); return updates().check(); });
     ipcMain.handle('lowcord:updates-download', event => { assertSender(event); return updates().download(); });

@@ -1,6 +1,7 @@
 const { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } = require('node:fs');
 const { join, win32 } = require('node:path');
 const { createHash } = require('node:crypto');
+const { loadAddon } = require('./native-addon.cjs');
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
 
 function iconBitmap(image, size) {
@@ -41,9 +42,25 @@ function windowsIconPath(source, userData, nativeImage) {
     // PNG-frame resources that Explorer may already have cached.
     const destination = join(directory, `dib-v1-${digest}.ico`);
     if (existsSync(destination)) return destination;
-    const image = nativeImage.createFromBuffer(png);
-    if (image.isEmpty()) throw new Error('Could not load app icon');
     const sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
+    const addon = loadAddon();
+    const image = nativeImage?.createFromBuffer(png);
+    if (image && !image.isEmpty() && addon && typeof addon.buildWindowsIcoFromBitmaps === 'function') {
+        const bitmaps = sizes.map(size => image.resize({ width: size, height: size, quality: 'best' }).toBitmap());
+        const ico = addon.buildWindowsIcoFromBitmaps(sizes, bitmaps);
+        mkdirSync(directory, { recursive: true });
+        writeFileSync(destination, ico);
+        return destination;
+    }
+    if (!image || image.isEmpty()) {
+        if (addon && typeof addon.buildWindowsIco === 'function') {
+            const ico = addon.buildWindowsIco(png);
+            mkdirSync(directory, { recursive: true });
+            writeFileSync(destination, ico);
+            return destination;
+        }
+        throw new Error('Could not load app icon');
+    }
     const images = sizes.map(size => iconBitmap(image, size));
     const header = Buffer.alloc(6 + sizes.length * 16);
     header.writeUInt16LE(1, 2); // ICO, not CUR

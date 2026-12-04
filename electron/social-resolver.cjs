@@ -1,4 +1,5 @@
 const links = require('./social-links.cjs');
+const { loadAddon } = require('./native-addon.cjs');
 
 // A post-specific check avoids mistaking a reachable homepage for a working
 // embed. No Discord credentials, cookies, or message text leave the app.
@@ -60,17 +61,22 @@ function createSocialResolver(fetchPage = fetch) {
         if (preference !== 'auto') return `https://${preference}${target.path}`;
         if (pending.size >= 8) return value;
         const work = (async () => {
-            const controller = new AbortController();
-            let timer;
-            const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(null), links.lookupTimeout(target.site)); });
+            const addon = fetchPage === fetch ? loadAddon() : null;
             let host;
-            try {
-                const checks = hosts.map(async host => {
-                    if (await check(host, target, controller.signal)) return host;
-                    throw new Error('No embed');
-                });
-                host = await Promise.race([Promise.any(checks).catch(() => null), timeout]);
-            } finally { clearTimeout(timer); controller.abort(); }
+            if (addon && typeof addon.raceSocialProviders === 'function') {
+                host = await addon.raceSocialProviders(target.site, target.path, hosts, links.lookupTimeout(target.site));
+            } else {
+                const controller = new AbortController();
+                let timer;
+                const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(null), links.lookupTimeout(target.site)); });
+                try {
+                    const checks = hosts.map(async host => {
+                        if (await check(host, target, controller.signal)) return host;
+                        throw new Error('No embed');
+                    });
+                    host = await Promise.race([Promise.any(checks).catch(() => null), timeout]);
+                } finally { clearTimeout(timer); controller.abort(); }
+            }
             // Fall back to the original service if all providers are unavailable.
             const result = host ? `https://${host}${target.path}` : target.canonical;
             if (cache.size >= 128) cache.delete(cache.keys().next().value);

@@ -1,6 +1,7 @@
 // Local, bounded inspection. Never extract archives, execute content or use a
 // remote scanning service. A result describes checks performed, not malware safety.
 const { open } = require('node:fs/promises');
+const { loadAddon } = require('./native-addon.cjs');
 const MAX_IMAGE = 64 * 1024 * 1024;
 const MAX_DIRECTORY = 8 * 1024 * 1024;
 const dangerous = /\.(?:exe|com|scr|msi|msp|msix|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|lnk|url|reg|jar|app|command|sh|desktop|dmg|pkg|deb|rpm|appimage|pif|cpl|scf|sct|chm|xll|docm|xlsm|pptm|workflow|action)$/i;
@@ -283,6 +284,10 @@ async function inspectAttachment({ name, size, read }) {
         reasons, entries, kind, complete, note: 'Local format and ZIP directory checks only. Not an antivirus scan.' };
 }
 async function inspectPath(path, name) {
+    const addon = loadAddon();
+    if (addon && typeof addon.inspectPath === 'function') {
+        return addon.inspectPath(path, typeof name === 'string' ? name : '');
+    }
     const file = await open(path, 'r');
     try {
         const { size } = await file.stat();

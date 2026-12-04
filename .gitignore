@@ -1,6 +1,7 @@
 node_modules/
 .pnpm-store/
 src-tauri/target/
+/crates/*/target/
 src-tauri/vencord-dist/
 src-tauri/gen/
 .DS_Store

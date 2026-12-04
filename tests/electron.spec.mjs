@@ -9,7 +9,8 @@ const nativeBridgeMethods = [
     'touchIdAvailable', 'setEmbedPreferences', 'spellcheck', 'insertText', 'mediaProcess', 'sanitizeImage', 'privacyPreferences',
     'traces', 'onWalkAway', 'onAttachmentInspection', 'background', 'resolveSocialLink', 'socialPost', 'socialVideo',
     'socialMedia', 'redgifsSearch', 'redgifsPrepare', 'redgifsCancel', 'redgifsResolve', 'redgifsRelease', 'reddit',
-    'videoCompression', 'mediaSources', 'onMediaSource', 'captureRegion', 'copyImage', 'saveImage', 'downloadMedia',
+    'videoCompression', 'mediaSources', 'onMediaSource', 'captureRegion', 'copyImage', 'saveImage',
+    'stitchImages', 'editImage', 'planIsoMediaScrub', 'zipParseEntries', 'zipInflateRaw', 'downloadMedia',
     'downloadDroppedImage', 'paste', 'reportAccount', 'accounts', 'onAccountsChanged',
 ];
 
@@ -932,12 +933,16 @@ test('Rust saves window state across Electron restarts and quits with its parent
     try {
         await (await app.firstWindow()).waitForLoadState('domcontentloaded');
         const backendPid = await app.evaluate(() => process._getActiveHandles().find(handle => handle.constructor.name === 'ChildProcess')?.pid);
-        expect(backendPid).toBeGreaterThan(0);
+        // With the in-process Rust N-API addon loaded, no child process is spawned.
+        // If running in CLI fallback mode, the child process must exit with its parent.
+        if (backendPid !== undefined) expect(backendPid).toBeGreaterThan(0);
         await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ width: 900, height: 650 }));
         await app.close();
-        await expect.poll(() => {
-            try { process.kill(backendPid, 0); return true; } catch (error) { return error.code !== 'ESRCH'; }
-        }).toBe(false);
+        if (backendPid !== undefined) {
+            await expect.poll(() => {
+                try { process.kill(backendPid, 0); return true; } catch (error) { return error.code !== 'ESRCH'; }
+            }).toBe(false);
+        }
         const state = JSON.parse(await readFile(join(dir, 'window-state.json'), 'utf8'));
         expect(state.width).toBe(900);
         expect(state.height).toBe(650);

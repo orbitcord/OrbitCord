@@ -2,6 +2,7 @@
 // CMAF files) into a single fragmented MP4, without re-encoding. Fragments are
 // copied as-is; only track IDs, sequence numbers and durations are rewritten.
 // Anything unexpected throws, so callers can fall back to the video alone.
+const { loadAddon } = require('./native-addon.cjs');
 
 function boxes(buffer, start = 0, end = buffer.length) {
     const list = [];
@@ -121,6 +122,10 @@ function orderedFragments(video, audio) {
         ...audio.fragments.map(item => ({ ...item, file: audio, id: 2 }))].sort((a, b) => a.time - b.time || a.id - b.id);
 }
 function mux(videoBuffer, audioBuffer) {
+    const addon = loadAddon();
+    if (addon && typeof addon.mp4MuxBuffers === 'function') {
+        return addon.mp4MuxBuffers(videoBuffer, audioBuffer);
+    }
     const video = parseFile(videoBuffer), audio = parseFile(audioBuffer);
     const parts = movieParts(video, audio);
     const ordered = orderedFragments(video, audio);
@@ -197,6 +202,16 @@ async function diskFile(handle, signal) {
     return { handle, buffer, ftyp: head.find(item => item.type === 'ftyp'), moov: movie, trak: trak[0], trex, timescale, duration, fragments };
 }
 async function muxToFile(videoPath, audioPath, outputPath, { signal } = {}) {
+    signal?.throwIfAborted();
+    const addon = loadAddon();
+    if (addon && typeof addon.mp4MuxToFile === 'function') {
+        const result = await addon.mp4MuxToFile(videoPath, audioPath, outputPath);
+        if (signal?.aborted) {
+            await require('node:fs/promises').rm(outputPath, { force: true }).catch(() => {});
+            signal.throwIfAborted();
+        }
+        return result;
+    }
     const { open, rm } = require('node:fs/promises');
     const handles = [];
     let output, created = false, size = 0;

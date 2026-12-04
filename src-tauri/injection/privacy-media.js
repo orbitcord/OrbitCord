@@ -181,6 +181,16 @@
         if (at > iloc.end) fail();
     }
     async function plan(read, size) {
+        if (typeof window !== 'undefined' && window.__LOWCORD_NATIVE__?.planIsoMediaScrub && size > 0 && size <= maxMetadata) {
+            try {
+                const full = await read(0, size);
+                const result = await window.__LOWCORD_NATIVE__.planIsoMediaScrub(full);
+                if (result === null) return null;
+                if (Array.isArray(result)) return result.map(p => p.bytes ? { offset: p.offset, length: p.length, bytes: new Uint8Array(p.bytes) } : p);
+            } catch (err) {
+                if (err?.message === 'Unsupported media structure') fail();
+            }
+        }
         const boxes = await topLevel(read, size);
         if (!boxes?.length) return null;
         const movie = boxes.filter(box => box.type === 'moov'), items = boxes.filter(box => box.type === 'meta');

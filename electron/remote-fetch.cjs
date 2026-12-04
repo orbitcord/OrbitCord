@@ -1,5 +1,6 @@
 // Small, allowlisted HTTPS fetches for the page, and the full-quality image
-// rewrite. Pure helpers: main.cjs supplies net.fetch.
+// rewrite. Uses the in-process Rust HTTP engine when no custom fetchImpl is injected.
+const { loadAddon } = require('./native-addon.cjs');
 const HOSTS = new Set(['cdn.discordapp.com', 'media.discordapp.net', 'i.scdn.co', 'media.tenor.com', 'c.tenor.com', 'static.klipy.com', 'tenor.googleapis.com',
     'translate.googleapis.com', 'lh3.googleusercontent.com', 'i.ytimg.com', 'images-ext-1.discordapp.net', 'images-ext-2.discordapp.net']);
 const DEFAULT_MAX = 8 * 1024 * 1024, HARD_MAX = 64 * 1024 * 1024;
@@ -18,9 +19,19 @@ async function fetchRemote(value, options, fetchImpl) {
     const requested = options?.maxBytes === undefined ? DEFAULT_MAX : options.maxBytes;
     if (!Number.isFinite(requested) || requested <= 0) throw new Error('Invalid size limit');
     const maxBytes = Math.min(requested, HARD_MAX);
-    const headers = {};
     if (range !== undefined) {
         if (!Array.isArray(range) || range.length !== 2 || !range.every(n => Number.isSafeInteger(n) && n >= 0) || range[1] < range[0]) throw new Error('Invalid range');
+    }
+    const addon = !fetchImpl || fetchImpl === globalThis.fetch ? loadAddon() : null;
+    if (addon && typeof addon.fetchRemote === 'function') {
+        const res = await addon.fetchRemote(url.href, as, range?.[0], range?.[1], maxBytes);
+        if (as === 'bytes' && res.body instanceof Buffer) {
+            res.body = new Uint8Array(res.body.buffer, res.body.byteOffset, res.body.byteLength);
+        }
+        return res;
+    }
+    const headers = {};
+    if (range !== undefined) {
         headers.Range = `bytes=${range[0]}-${range[1]}`;
     }
     const response = await fetchImpl(url.href, { headers, credentials: 'omit', redirect: 'error' }).catch(() => { throw new Error('Request failed'); });

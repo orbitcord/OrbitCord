@@ -1,5 +1,6 @@
 // Browser drags provide a URL, not a File. Fetch the original without sharing
 // Discord's cookies; Discord still owns preview, validation and upload.
+const { loadAddon } = require('./native-addon.cjs');
 const maximumBytes = 50 * 1024 * 1024;
 const types = { 'image/png': 'png', 'image/apng': 'apng', 'image/jpeg': 'jpg',
     'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif', 'image/bmp': 'bmp',
@@ -25,6 +26,19 @@ function filename(url, type) {
 }
 async function downloadImage(value, { fetchPage = fetch } = {}) {
     let url = imageUrl(value);
+    const addon = fetchPage === fetch ? loadAddon() : null;
+    if (addon && typeof addon.downloadDroppedImage === 'function') {
+        try {
+            const res = await addon.downloadDroppedImage(url.href);
+            return {
+                name: res.name,
+                type: res.type,
+                data: new Uint8Array(res.data.buffer, res.data.byteOffset, res.data.byteLength),
+            };
+        } catch (err) {
+            throw failure(err.message || 'download-failed');
+        }
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30_000);
     let reader;

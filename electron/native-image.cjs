@@ -1,11 +1,28 @@
 const { spawn } = require('node:child_process');
+const { loadAddon } = require('./native-addon.cjs');
 const MAX_IMAGE = 64 * 1024 * 1024;
 
-// One short-lived Rust job per image, bounded by the caller's two-job limit.
-// No JSON expansion of media bytes and no work on the native command loop.
+// Uses the in-process Rust N-API worker pool when available (zero process spawn,
+// zero stdio copy), falling back to a short-lived child process otherwise.
 function sanitizeNativeImage(executable, bytes, { signal, timeout = 30_000 } = {}) {
     if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > MAX_IMAGE)
         return Promise.reject(new Error('Invalid image or image larger than 64 MiB'));
+    const addon = loadAddon(executable);
+    if (addon && typeof addon.sanitizeImage === 'function') {
+        if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Image preparation cancelled'));
+        return new Promise((resolve, reject) => {
+            let settled = false;
+            const done = (error, result) => {
+                if (settled) return;
+                settled = true; clearTimeout(timer); signal?.removeEventListener('abort', abort);
+                if (error) reject(error); else resolve(result);
+            };
+            const abort = () => done(signal.reason ?? new Error('Image preparation cancelled'));
+            const timer = setTimeout(() => done(new Error('Image preparation timed out')), timeout);
+            signal?.addEventListener('abort', abort, { once: true });
+            addon.sanitizeImage(bytes).then(result => done(null, result), error => done(error));
+        });
+    }
     return new Promise((resolve, reject) => {
         signal?.throwIfAborted();
         const child = spawn(executable, ['--sanitize-image'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });

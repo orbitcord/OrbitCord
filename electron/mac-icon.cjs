@@ -1,6 +1,7 @@
 const { execFile } = require('node:child_process');
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { join, resolve } = require('node:path');
+const { loadAddon } = require('./native-addon.cjs');
 
 // app.dock.setIcon only lasts while the app runs. Finder and the Dock show a
 // quit app's bundle icon, so store the selection as the bundle's custom icon
@@ -28,6 +29,10 @@ function iconFile(source, userData) {
 }
 
 function setBundleIcon(bundle, icon) {
+    const addon = loadAddon();
+    if (addon && typeof addon.setMacosBundleIcon === 'function') {
+        return addon.setMacosBundleIcon(bundle, icon || null);
+    }
     return new Promise((done, fail) => execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script, bundle, icon || ''],
         { timeout: 15_000 }, error => error ? fail(error) : done()));
 }

@@ -5,6 +5,7 @@ const { join } = require('node:path');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { setTimeout: delay } = require('node:timers/promises');
+const { loadAddon } = require('./native-addon.cjs');
 
 // Older installers displayed 0.1.5.1 but stored 0.1.5-1 in package.json.
 // Treat either form as the same fourth numeric revision.
@@ -47,7 +48,40 @@ function interrupted(error) {
     return error.retryable || /ECONNRESET|ERR_CONNECTION_|ERR_CONTENT_LENGTH_MISMATCH|ERR_HTTP2_PROTOCOL_ERROR|ERR_QUIC_PROTOCOL_ERROR|ERR_NETWORK_CHANGED|ERR_INTERNET_DISCONNECTED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|UND_ERR|fetch failed|terminated|network|socket|abort|timed? ?out/i
         .test(`${error.code || ''} ${error.message || ''} ${error.cause?.code || ''}`);
 }
-async function downloadMacInstaller({ fetch, directory, asset, onProgress = () => {}, retryDelays = [500, 1500, 4000], idleTimeout = 30_000 }) {
+async function downloadMacInstaller({ fetch: fetchImpl, directory, asset, onProgress = () => {}, retryDelays = [500, 1500, 4000], idleTimeout = 30_000 }) {
+    const addon = fetchImpl === globalThis.fetch ? loadAddon() : null;
+    if (addon && typeof addon.downloadInstaller === 'function') {
+        const temporary = `${join(directory, asset.name)}.download`;
+        for (let attempt = 0; ; attempt++) {
+            let phase = 'downloading', sampledBytes = 0, sampledAt = performance.now();
+            const report = async () => {
+                const cur = (await stat(temporary).catch(() => ({ size: 0 }))).size;
+                const now = performance.now(), elapsed = (now - sampledAt) / 1000;
+                onProgress(Math.min(99, Math.floor(cur / asset.size * 100)), {
+                    transferred: cur, total: asset.size,
+                    bytesPerSecond: elapsed > 0 ? Math.max(0, (cur - sampledBytes) / elapsed) : 0,
+                    downloadPhase: phase,
+                });
+                sampledBytes = cur; sampledAt = now;
+            };
+            const ticker = setInterval(() => { void report(); }, 1000);
+            try {
+                const url = attempt && Number.isSafeInteger(asset.id) && asset.id > 0
+                    ? `https://api.github.com/repos/orbitcord/OrbitCord/releases/assets/${asset.id}?download=${Date.now()}`
+                    : asset.browser_download_url;
+                const downloaded = await addon.downloadInstaller(url, directory, asset.name, asset.size, asset.digest || null, idleTimeout);
+                phase = 'complete';
+                onProgress(100, { transferred: asset.size, total: asset.size, bytesPerSecond: 0, downloadPhase: 'complete' });
+                return downloaded;
+            } catch (error) {
+                if (!interrupted(error) || attempt >= retryDelays.length) throw error;
+                phase = 'retrying';
+                await report();
+            } finally { clearInterval(ticker); }
+            await delay(retryDelays[attempt]);
+        }
+    }
+    const fetch = fetchImpl;
     await mkdir(directory, { recursive: true });
     const path = join(directory, asset.name), temporary = `${path}.download`;
     // Only resume across calls when GitHub supplied a digest for this asset.

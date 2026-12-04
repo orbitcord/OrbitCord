@@ -5,6 +5,7 @@ const { join } = require('node:path');
 const { createMediaCache } = require('./media-cache.cjs');
 const { createPreviewCache } = require('./redgifs-cache.cjs');
 const { compressVideo } = require('./video-compress.cjs');
+const { loadAddon } = require('./native-addon.cjs');
 
 const MAX_BYTES = 20_000_000;
 const sourceLimit = 256 * 1024 * 1024;
@@ -23,7 +24,7 @@ function createRedgifs({ fetchPage = fetch, compress = compressVideo, tempRoot =
     const assets = new Map(), searches = new Map();
     // The full tag list (~7.5k names, ~300 KB) is fetched once and filtered
     // here, so typing in the Tags tab costs no extra API requests.
-    let tagList, tagListPending;
+    let tagList, tagListPending, tagIndexId = null;
     const validTag = value => typeof value === 'string' && /^[^\u0000-\u001f,]{1,100}$/.test(value) && value.trim() === value;
     async function allTags(signal, refresh) {
         if (!refresh && tagList && tagList.expires > Date.now()) return tagList.tags;
@@ -31,6 +32,11 @@ function createRedgifs({ fetchPage = fetch, compress = compressVideo, tempRoot =
             if (!Array.isArray(result?.tags)) throw fail('invalid-response');
             const tags = result.tags.filter(tag => validTag(tag?.name)).map(tag => ({ name: tag.name, lower: tag.name.toLowerCase(),
                 count: Number.isFinite(tag.count) && tag.count >= 0 ? tag.count : null })).sort((a, b) => (b.count ?? 0) - (a.count ?? 0));
+            const addon = loadAddon();
+            if (addon && typeof addon.createTagIndex === 'function') {
+                if (tagIndexId != null) { try { addon.dropTagIndex(tagIndexId); } catch {} }
+                tagIndexId = addon.createTagIndex(tags.map(t => [t.name, t.count ?? undefined]));
+            }
             tagList = { tags, expires: Date.now() + 6 * 3600_000 };
             return tags;
         }).finally(() => { tagListPending = undefined; });
@@ -116,7 +122,13 @@ function createRedgifs({ fetchPage = fetch, compress = compressVideo, tempRoot =
             if (mode === 'tags' && tag == null) {
                 // Names starting with the text come first, then other matches,
                 // each by popularity.
-                const all = await allTags(controller.signal, options.refresh === true), lower = text.toLowerCase();
+                const all = await allTags(controller.signal, options.refresh === true);
+                const addon = loadAddon();
+                if (addon && tagIndexId != null && typeof addon.searchTagIndex === 'function') {
+                    const res = addon.searchTagIndex(tagIndexId, text, page, 24);
+                    return { tags: res.tags, more: res.more };
+                }
+                const lower = text.toLowerCase();
                 const matches = lower ? [...all.filter(entry => entry.lower.startsWith(lower)),
                     ...all.filter(entry => !entry.lower.startsWith(lower) && entry.lower.includes(lower))] : all;
                 return { tags: matches.slice((page - 1) * 24, page * 24).map(entry => ({ id: entry.name, name: entry.name, videos: entry.count })),
@@ -314,6 +326,11 @@ function createRedgifs({ fetchPage = fetch, compress = compressVideo, tempRoot =
         await Promise.allSettled([...assets].map(([handle, asset]) => release(asset.owner, handle)));
         await previews.close();
         entries.clear(); searches.clear(); token = undefined;
+        if (tagIndexId != null) {
+            const addon = loadAddon();
+            try { addon?.dropTagIndex?.(tagIndexId); } catch {}
+            tagIndexId = null;
+        }
     }
     return { search, prepare, resolve, release, cancel, serve, close };
 }

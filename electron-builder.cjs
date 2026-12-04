@@ -3,7 +3,7 @@ module.exports = {
     directories: { output: 'dist' },
     buildVersion: require('./package.json').version, artifactName: '${productName}-${version}-${os}-${arch}.${ext}',
     files: ['electron/**', '.lowcord/preload.cjs', 'src-tauri/icons/32x32.png', 'src-tauri/icons/128x128.png', 'src-tauri/icons/icon.png', 'src-tauri/icons/trayTemplate.png', 'src-tauri/icons/app/*.png', 'package.json', 'LICENSE'],
-    extraResources: [{ from: '.lowcord/native-${os}-${arch}', to: 'native', filter: ['lowcord-native', 'lowcord-native.exe'] }],
+    extraResources: [{ from: '.lowcord/native-${os}-${arch}', to: 'native', filter: ['lowcord-native', 'lowcord-native.exe', 'lowcord-native.node'] }],
     beforePack: async context => {
         const { Arch } = require('electron-builder');
         const { join } = require('node:path');
@@ -17,7 +17,7 @@ module.exports = {
     mac: { category: 'public.app-category.social-networking', icon: 'src-tauri/icons/icon.icns',
         target: ['dmg', 'zip'], identity: '-', hardenedRuntime: false,
         entitlements: 'src-tauri/Entitlements.plist', entitlementsInherit: 'src-tauri/Entitlements.plist',
-        binaries: ['Contents/Resources/native/lowcord-native'],
+        binaries: ['Contents/Resources/native/lowcord-native', 'Contents/Resources/native/lowcord-native.node'],
         extendInfo: { NSMicrophoneUsageDescription: 'OrbitCord uses your microphone for calls and voice messages.',
             NSCameraUsageDescription: 'OrbitCord uses your camera for video calls.',
             NSAudioCaptureUsageDescription: 'OrbitCord shares your computer\'s sound when you share your screen with sound on.' } },

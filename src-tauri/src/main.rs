@@ -1,11 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod backend;
-mod gif;
-mod image;
-mod media;
-mod priority;
-
+use lowcord_native::{backend, image, media};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
@@ -22,8 +17,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("expected --data-dir PATH".into());
     }
     let data_dir = PathBuf::from(args.next().ok_or("missing data directory")?);
-    #[cfg(target_os = "macos")]
-    let _ = notify_rust::set_application("dev.lowcord.app");
     let mut backend = backend::Backend::new(data_dir);
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();

@@ -7,6 +7,7 @@
   "author": "orbitcord",
   "scripts": {
     "dev": "node scripts/dev.mjs",
+    "dev:cef": "node scripts/dev-cef.mjs",
     "prepare": "node scripts/build.mjs",
     "build": "node scripts/build.mjs --release && electron-builder --config electron-builder.cjs --publish never",
     "build:dir": "node scripts/build.mjs --release && electron-builder --config electron-builder.cjs --dir",

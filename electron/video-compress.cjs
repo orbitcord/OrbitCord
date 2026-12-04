@@ -1,6 +1,7 @@
 const { spawn } = require('node:child_process');
 const { stat, open, rename, rm } = require('node:fs/promises');
 const { join } = require('node:path');
+const { loadAddon } = require('./native-addon.cjs');
 
 const failure = code => Object.assign(new Error(code), { code });
 let executable, encoding = false;
@@ -57,6 +58,17 @@ async function compressVideo(input, directory, limit, signal, { general = false,
     try {
         signal?.throwIfAborted();
         if (!Number.isSafeInteger(limit) || limit < 1000 || limit > 100_000_000) throw failure('invalid-limit');
+        const addon = loadAddon();
+        if (addon && typeof addon.compressVideo === 'function') {
+            try {
+                const out = await addon.compressVideo(input, directory, limit, Boolean(general), audioInput || null, Boolean(remux));
+                signal?.throwIfAborted();
+                return out;
+            } catch (err) {
+                if (signal?.aborted) throw signal.reason;
+                throw failure(err.message || 'encode-failed');
+            }
+        }
         const command = await findFFmpeg(signal);
         // Only self-contained media containers: playlists and network protocols
         // never reach a demuxer. RedGIFs keeps its explicit MP4 input contract.
@@ -124,6 +136,17 @@ async function compressImage(input, directory, limit, signal) {
     try {
         signal?.throwIfAborted();
         if (!Number.isSafeInteger(limit) || limit < 1000 || limit > 100_000_000) throw failure('invalid-limit');
+        const addon = loadAddon();
+        if (addon && typeof addon.compressImage === 'function') {
+            try {
+                const out = await addon.compressImage(input, directory, limit);
+                signal?.throwIfAborted();
+                return out;
+            } catch (err) {
+                if (signal?.aborted) throw signal.reason;
+                if (err.message !== 'unsupported-image') throw failure(err.message || 'encode-failed');
+            }
+        }
         const command = await findFFmpeg(signal);
         const output = join(directory, 'compressed.png');
         let edge = 4096;
@@ -151,6 +174,17 @@ async function compressGif(input, directory, limit, signal) {
     try {
         signal?.throwIfAborted();
         if (!Number.isSafeInteger(limit) || limit < 1000 || limit > 100_000_000) throw failure('invalid-limit');
+        const addon = loadAddon();
+        if (addon && typeof addon.compressGif === 'function') {
+            try {
+                const out = await addon.compressGif(input, directory, limit);
+                signal?.throwIfAborted();
+                return out;
+            } catch (err) {
+                if (signal?.aborted) throw signal.reason;
+                throw failure(err.message || 'encode-failed');
+            }
+        }
         const output = join(directory, 'compressed.gif');
         const fits = async () => { const { size } = await stat(output); return size >= 12 && size < limit; };
         const candidates = ['gifsicle', ...(process.platform === 'darwin' ? ['/opt/homebrew/bin/gifsicle', '/usr/local/bin/gifsicle'] : [])];

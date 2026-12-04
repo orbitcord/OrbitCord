@@ -1,0 +1,29 @@
+[package]
+name = "lowcord-cef"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "OrbitCord Tier 2 pure Rust + CEF desktop shell (zero Node.js / zero Electron)"
+
+[[bin]]
+name = "lowcord-cef"
+path = "src/main.rs"
+
+[[bin]]
+name = "lowcord-cef-helper"
+path = "src/helper.rs"
+
+[dependencies]
+cef = { version = "158.0.0", features = ["build-util"] }
+lowcord-native = { path = "../../src-tauri" }
+serde_json = "1"
+semver = "1"
+
+[package.metadata.cef.bundle]
+helper_name = "lowcord-cef-helper"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+strip = true

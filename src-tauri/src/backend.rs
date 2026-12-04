@@ -66,7 +66,7 @@ impl Backend {
         }
     }
 
-    fn execute(&mut self, command: &str, mut args: Value) -> Result<Value, String> {
+    pub fn execute(&mut self, command: &str, mut args: Value) -> Result<Value, String> {
         match command {
             "get_window_state" => {
                 let path = self.state_path(&mut args)?;
@@ -93,12 +93,21 @@ impl Backend {
                 let title = text(&args, "title", 256)?;
                 let body = text(&args, "body", 4096)?;
                 std::thread::spawn(move || {
-                    if let Err(error) = notify_rust::Notification::new()
-                        .summary(&title)
-                        .body(&body)
-                        .show()
+                    #[cfg(target_os = "macos")]
                     {
-                        eprintln!("[lowcord] notification failed: {error}");
+                        if let Err(error) = crate::platform_icons::deliver_macos_notification(&title, &body) {
+                            eprintln!("[lowcord] notification failed: {error}");
+                        }
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        if let Err(error) = notify_rust::Notification::new()
+                            .summary(&title)
+                            .body(&body)
+                            .show()
+                        {
+                            eprintln!("[lowcord] notification failed: {error}");
+                        }
                     }
                 });
                 Ok(Value::Null)

@@ -6,6 +6,7 @@ const {readFileSync,writeFileSync,renameSync}=require('node:fs');
 const { createSourceFiles, requestReferer, publicURL } = require('./media-source-files.cjs');
 const { scanMediaPage } = require('./media-source-scan.cjs');
 const { sourceBlobResponse } = require('./media-source-blob.cjs');
+const { loadAddon } = require('./native-addon.cjs');
 
 const SOURCES = [
     {id:'gifreels',name:'GifReels',home:'https://gifreels.com/'},
@@ -108,13 +109,24 @@ function createMediaSources({sources=SOURCES,files=createSourceFiles(),allowNavi
                 try{
                     const bytes=await files.thumbnail(item.poster||item.url,referer,(url,init)=>ses.fetch(url,init),AbortSignal.any([controller.signal,AbortSignal.timeout(8000)]));
                     if(!bytes||controller.signal.aborted||record.window.isDestroyed())continue;
-                    const image=nativeImage.createFromBuffer(bytes);
-                    if(!image.isEmpty()){
-                        const size=image.getSize(),scale=Math.min(1,320/Math.max(size.width,size.height));
-                        const preview=image.resize({width:Math.max(1,Math.round(size.width*scale)),height:Math.max(1,Math.round(size.height*scale))});
-                        item.thumb='data:image/jpeg;base64,'+preview.toJPEG(60).toString('base64');
+                    const addon=loadAddon();
+                    if(addon&&typeof addon.thumbnailBatch==='function'){
+                        const [thumbBytes]=await addon.thumbnailBatch([bytes],320,60);
+                        if(controller.signal.aborted||record.window.isDestroyed())continue;
+                        if(thumbBytes){
+                            item.thumb='data:image/jpeg;base64,'+thumbBytes.toString('base64');
+                        }else{
+                            item.thumb=`data:${bytes.type||'image/webp'};base64,`+bytes.toString('base64');
+                        }
                     }else{
-                        item.thumb=`data:${bytes.type||'image/webp'};base64,`+bytes.toString('base64');
+                        const image=nativeImage.createFromBuffer(bytes);
+                        if(!image.isEmpty()){
+                            const size=image.getSize(),scale=Math.min(1,320/Math.max(size.width,size.height));
+                            const preview=image.resize({width:Math.max(1,Math.round(size.width*scale)),height:Math.max(1,Math.round(size.height*scale))});
+                            item.thumb='data:image/jpeg;base64,'+preview.toJPEG(60).toString('base64');
+                        }else{
+                            item.thumb=`data:${bytes.type||'image/webp'};base64,`+bytes.toString('base64');
+                        }
                     }
                     if(item.thumb.length>500_000){delete item.thumb;continue;}
                     emit(record,{state:'thumbnail',id:item.id,thumb:item.thumb});
