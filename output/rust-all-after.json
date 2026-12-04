@@ -1,0 +1,284 @@
+{
+  "phase": "after",
+  "recordedAt": "2026-12-04T00:12:12.264Z",
+  "platform": "darwin",
+  "arch": "arm64",
+  "cpu": "Apple M4 Max",
+  "node": "v22.23.2",
+  "results": [
+    {
+      "name": "1a_backend_rpc_100x",
+      "medianMs": 0.871,
+      "minMs": 0.819,
+      "maxMs": 0.9,
+      "iterations": 7,
+      "samples": [
+        0.819,
+        0.823,
+        0.871,
+        0.873,
+        0.9,
+        0.871,
+        0.87
+      ]
+    },
+    {
+      "name": "1b_sanitize_image_8mib_png",
+      "medianMs": 13.582,
+      "minMs": 13.284,
+      "maxMs": 14.494,
+      "iterations": 9,
+      "samples": [
+        13.582,
+        13.778,
+        13.693,
+        14.494,
+        13.284,
+        13.48,
+        13.511,
+        13.514,
+        13.844
+      ]
+    },
+    {
+      "name": "1c_gif_encode_30f_240x135",
+      "medianMs": 18.893,
+      "minMs": 18.436,
+      "maxMs": 19.516,
+      "iterations": 9,
+      "samples": [
+        19.047,
+        18.679,
+        18.929,
+        18.504,
+        18.893,
+        19.002,
+        18.436,
+        19.516,
+        18.606
+      ]
+    },
+    {
+      "name": "2a_mp4_mux_32mib_to_file",
+      "medianMs": 5.116,
+      "minMs": 5.021,
+      "maxMs": 16.202,
+      "iterations": 9,
+      "samples": [
+        5.021,
+        5.078,
+        16.202,
+        9.767,
+        5.116,
+        5.084,
+        5.068,
+        5.176,
+        5.116
+      ]
+    },
+    {
+      "name": "2b_e2e_http_download_mux_serve_32mib",
+      "medianMs": 26.647,
+      "minMs": 25.664,
+      "maxMs": 27.449,
+      "iterations": 7,
+      "samples": [
+        26.953,
+        26.647,
+        27.016,
+        27.449,
+        25.91,
+        25.664,
+        26.257
+      ]
+    },
+    {
+      "name": "2c_parsers_html_tags_hls",
+      "medianMs": 13.028,
+      "minMs": 12.91,
+      "maxMs": 13.388,
+      "iterations": 9,
+      "samples": [
+        13.388,
+        12.988,
+        13.116,
+        13.275,
+        12.91,
+        12.994,
+        13.122,
+        12.96,
+        13.028
+      ]
+    },
+    {
+      "name": "3a_compress_image_4k_png",
+      "medianMs": 51.69,
+      "minMs": 51.303,
+      "maxMs": 52.094,
+      "iterations": 3,
+      "samples": [
+        52.094,
+        51.303,
+        51.69
+      ]
+    },
+    {
+      "name": "3b_thumbnail_batch_16x_1024px",
+      "medianMs": 17.372,
+      "minMs": 17.287,
+      "maxMs": 18.98,
+      "iterations": 5,
+      "samples": [
+        18.132,
+        17.287,
+        17.372,
+        18.98,
+        17.331
+      ]
+    },
+    {
+      "name": "3c_compress_gif_480x270",
+      "medianMs": 37.534,
+      "minMs": 36.58,
+      "maxMs": 39.454,
+      "iterations": 3,
+      "samples": [
+        39.454,
+        37.534,
+        36.58
+      ]
+    },
+    {
+      "name": "3d_stitch_4_screenshots_1200x3200",
+      "medianMs": 26.68,
+      "minMs": 26.178,
+      "maxMs": 28.945,
+      "iterations": 5,
+      "samples": [
+        28.945,
+        26.924,
+        26.178,
+        26.68,
+        26.605
+      ]
+    },
+    {
+      "name": "4a_compress_video_720p_6s",
+      "medianMs": 86.755,
+      "minMs": 85.211,
+      "maxMs": 86.793,
+      "iterations": 3,
+      "samples": [
+        86.793,
+        85.211,
+        86.755
+      ]
+    },
+    {
+      "name": "5_scrub_iso_mp4_20k_samples",
+      "medianMs": 0.016,
+      "minMs": 0.015,
+      "maxMs": 0.019,
+      "iterations": 9,
+      "samples": [
+        0.016,
+        0.019,
+        0.018,
+        0.015,
+        0.015,
+        0.017,
+        0.019,
+        0.015,
+        0.016
+      ]
+    },
+    {
+      "name": "6_updater_download_sha256_64mib",
+      "medianMs": 37.821,
+      "minMs": 36.123,
+      "maxMs": 40.241,
+      "iterations": 5,
+      "samples": [
+        38.398,
+        37.03,
+        40.241,
+        36.123,
+        37.821
+      ]
+    },
+    {
+      "name": "7a_inspect_zip_5000_entries",
+      "medianMs": 0.563,
+      "minMs": 0.535,
+      "maxMs": 0.693,
+      "iterations": 11,
+      "samples": [
+        0.603,
+        0.584,
+        0.563,
+        0.535,
+        0.567,
+        0.557,
+        0.693,
+        0.563,
+        0.548,
+        0.557,
+        0.669
+      ]
+    },
+    {
+      "name": "7b_zip_preview_5000_entries",
+      "medianMs": 3.316,
+      "minMs": 3.163,
+      "maxMs": 3.461,
+      "iterations": 11,
+      "samples": [
+        3.257,
+        3.313,
+        3.461,
+        3.163,
+        3.305,
+        3.406,
+        3.343,
+        3.316,
+        3.389,
+        3.35,
+        3.264
+      ]
+    },
+    {
+      "name": "8a_windows_ico_9_sizes",
+      "medianMs": 0.796,
+      "minMs": 0.701,
+      "maxMs": 1.115,
+      "iterations": 11,
+      "samples": [
+        0.9,
+        1.026,
+        0.976,
+        0.839,
+        0.796,
+        0.782,
+        0.779,
+        0.701,
+        0.735,
+        0.743,
+        1.115
+      ]
+    },
+    {
+      "name": "8b_macos_bundle_icon",
+      "medianMs": 123.301,
+      "minMs": 122.348,
+      "maxMs": 123.73,
+      "iterations": 5,
+      "samples": [
+        123.301,
+        123.631,
+        122.348,
+        123.73,
+        122.951
+      ]
+    }
+  ]
+}

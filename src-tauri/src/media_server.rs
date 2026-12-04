@@ -217,6 +217,14 @@ pub fn register_file(path: PathBuf, content_type: String) -> Result<(String, Str
     Ok((token, url))
 }
 
+pub fn lookup_file(token: &str) -> Option<(PathBuf, String, u64)> {
+    let guard = global_server().lock().unwrap();
+    let s = guard.as_ref()?;
+    let map = s.entries.lock().unwrap();
+    let e = map.get(token)?;
+    Some((e.path.clone(), e.content_type.clone(), e.size))
+}
+
 pub fn unregister_file(token: &str) {
     let guard = global_server().lock().unwrap();
     if let Some(ref s) = *guard {

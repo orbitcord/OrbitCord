@@ -142,9 +142,53 @@ fn probe_mp4_duration(path: &Path) -> Option<f64> {
     None
 }
 
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn lowcord_macos_compress_mp4(
+        input_path: *const std::ffi::c_char,
+        output_path: *const std::ffi::c_char,
+        limit_bytes: u64,
+        duration_sec: f64,
+        err_buf: *mut std::ffi::c_char,
+        err_buf_len: usize,
+    ) -> std::ffi::c_int;
+}
+
+#[cfg(target_os = "macos")]
+fn try_macos_hardware_compress(
+    input: &Path,
+    output: &Path,
+    limit: u64,
+    duration_sec: f64,
+) -> Option<String> {
+    use std::ffi::CString;
+    let c_in = CString::new(input.to_string_lossy().as_bytes()).ok()?;
+    let c_out = CString::new(output.to_string_lossy().as_bytes()).ok()?;
+    let mut err_buf = [0i8; 128];
+    let rc = unsafe {
+        lowcord_macos_compress_mp4(
+            c_in.as_ptr(),
+            c_out.as_ptr(),
+            limit,
+            duration_sec,
+            err_buf.as_mut_ptr(),
+            err_buf.len(),
+        )
+    };
+    if rc == 0 {
+        let sz = fs::metadata(output).ok()?.len();
+        if sz > 12 && sz < limit {
+            return Some(output.to_string_lossy().into_owned());
+        }
+    }
+    let _ = fs::remove_file(output);
+    None
+}
+
 /// Compresses a local video file to fit under `limit` bytes. Probes MP4
-/// duration directly in Rust (zero probe spawn), uses fast stream copy when
-/// eligible, and runs multi-threaded `libx264` to converge cleanly under budget.
+/// duration directly in Rust (zero probe spawn), tries native macOS
+/// AVFoundation/VideoToolbox hardware encoding first (zero FFmpeg needed!),
+/// and falls back to multi-threaded `libx264` for other containers/platforms.
 pub fn compress_video_to_file(
     input: &Path,
     directory: &Path,
@@ -156,6 +200,28 @@ pub fn compress_video_to_file(
     if !(1000..=100_000_000).contains(&limit) {
         return Err("invalid-limit".into());
     }
+    let output = directory.join("compressed.mp4");
+    let mp4_duration = if audio_input.is_none() && !remux {
+        probe_mp4_duration(input)
+    } else {
+        None
+    };
+
+    // Native Apple Silicon AVFoundation/VideoToolbox path:
+    // Always used when ffmpeg isn't installed (zero external dependency on macOS),
+    // and used for longer/larger clips (>=30s or >=25 MiB) where hardware encoding
+    // saves substantial CPU/heat over libx264.
+    #[cfg(target_os = "macos")]
+    if let Some(secs) = mp4_duration {
+        let in_size = fs::metadata(input).map(|m| m.len()).unwrap_or(0);
+        let prefer_hw = find_ffmpeg().is_err() || secs >= 30.0 || in_size >= 25 * 1024 * 1024;
+        if prefer_hw && secs >= 1.0 && secs <= (if general { 21_600.0 } else { 600.0 }) && limit >= 300_000 {
+            if let Some(hw_out) = try_macos_hardware_compress(input, &output, limit, secs) {
+                return Ok(hw_out);
+            }
+        }
+    }
+
     let ffmpeg = find_ffmpeg()?;
     let demux: Vec<String> = if general {
         vec![
@@ -189,9 +255,8 @@ pub fn compress_video_to_file(
         "-1".into(),
     ];
 
-    let output = directory.join("compressed.mp4");
     let seconds = if !remux {
-        if let Some(s) = probe_mp4_duration(input) {
+        if let Some(s) = mp4_duration.or_else(|| probe_mp4_duration(input)) {
             s
         } else {
             let mut probe_args: Vec<String> = vec![

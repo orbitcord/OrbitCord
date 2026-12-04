@@ -4,7 +4,7 @@
 use cef::{rc::*, wrap_resource_handler, wrap_scheme_handler_factory, *};
 use lowcord_native::{
     archive, backend::Backend, extensions_engine::{self, ExtensionPrefs}, gif, http_engine, image,
-    iso_scrub, os_native, platform_icons,
+    image_ops, iso_scrub, os_native, platform_icons,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -72,7 +72,7 @@ fn read_post_bytes(request: &mut Request) -> Vec<u8> {
     if count == 0 {
         return Vec::new();
     }
-    let mut elements: Vec<Option<PostDataElement>> = Vec::with_capacity(count);
+    let mut elements: Vec<Option<PostDataElement>> = vec![None; count];
     post_data.elements(Some(&mut elements));
     let mut out = Vec::new();
     for el in elements.into_iter().flatten() {
@@ -266,6 +266,35 @@ fn dispatch_rpc(state: &SharedState, method: &str, query: &HashMap<String, Strin
                 Err(e) => RpcResponse::err(e),
             }
         }
+        "editImage" => {
+            let spec_str = query.get("spec").map(String::as_str).unwrap_or("{}");
+            let spec: Value = serde_json::from_str(spec_str).unwrap_or(Value::Null);
+            let rotate_cw = spec
+                .get("rotate")
+                .or_else(|| spec.get("rotateCw"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as u32;
+            let flip_h = spec.get("flipH").and_then(Value::as_bool).unwrap_or(false);
+            let flip_v = spec.get("flipV").and_then(Value::as_bool).unwrap_or(false);
+            let to_rect = |v: &Value| -> Option<image_ops::Rect> {
+                Some(image_ops::Rect {
+                    x: v.get("x")?.as_u64()? as u32,
+                    y: v.get("y")?.as_u64()? as u32,
+                    width: v.get("width")?.as_u64()? as u32,
+                    height: v.get("height")?.as_u64()? as u32,
+                })
+            };
+            let crop = spec.get("crop").and_then(to_rect);
+            let boxes: Vec<image_ops::Rect> = spec
+                .get("boxes")
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(to_rect).collect())
+                .unwrap_or_default();
+            match image_ops::edit_image(body, rotate_cw, flip_h, flip_v, crop, &boxes) {
+                Ok(out) => RpcResponse::ok_bytes(out, None),
+                Err(e) => RpcResponse::err(e),
+            }
+        }
         "updateStatus" => RpcResponse::ok_json(json!({
             "status": "idle",
             "currentVersion": "0.1.44",
@@ -294,7 +323,7 @@ fn dispatch_rpc(state: &SharedState, method: &str, query: &HashMap<String, Strin
 wrap_resource_handler! {
     struct IpcResourceHandler {
         state: Arc<SharedState>,
-        response: Arc<Mutex<Option<(RpcResponse, usize)>>>,
+        response: Arc<Mutex<Option<(RpcResponse, usize, String)>>>,
     }
 
     impl ResourceHandler {
@@ -308,10 +337,10 @@ wrap_resource_handler! {
                 *h = 1;
             }
             let Some(req) = request else {
-                *self.response.lock().unwrap() = Some((RpcResponse::err("missing request"), 0));
+                *self.response.lock().unwrap() = Some((RpcResponse::err("missing request"), 0, "https://discord.com".into()));
                 return 1;
             };
-            // Origin check: only allow Discord's main origin to invoke native RPCs.
+            // Origin check: only allow Discord's main origin (or local test fixture) to invoke native RPCs.
             let origin_key = CefString::from("Origin");
             let origin = CefString::from(&req.header_by_name(Some(&origin_key))).to_string();
             if !origin.is_empty() && origin != "https://discord.com" && !origin.starts_with("http://127.0.0.1:") {
@@ -320,9 +349,14 @@ wrap_resource_handler! {
                     content_type: "application/json".into(),
                     extra_header: None,
                     body: b"{\"error\":\"forbidden origin\"}".to_vec(),
-                }, 0));
+                }, 0, "https://discord.com".into()));
                 return 1;
             }
+            let allow_origin = if origin.is_empty() {
+                "https://discord.com".into()
+            } else {
+                origin
+            };
             let url_str = CefString::from(&req.url()).to_string();
             let method = url::Url::parse(&url_str)
                 .ok()
@@ -331,7 +365,7 @@ wrap_resource_handler! {
             let query = parse_query(&url_str);
             let body = read_post_bytes(req);
             let resp = dispatch_rpc(&self.state, &method, &query, &body);
-            *self.response.lock().unwrap() = Some((resp, 0));
+            *self.response.lock().unwrap() = Some((resp, 0, allow_origin));
             1
         }
 
@@ -342,13 +376,13 @@ wrap_resource_handler! {
             _redirect_url: Option<&mut CefString>,
         ) {
             let guard = self.response.lock().unwrap();
-            let Some((ref resp, _)) = *guard else { return };
+            let Some((ref resp, _, ref allow_origin)) = *guard else { return };
             if let Some(r) = response {
                 r.set_status(resp.status);
                 let ct = CefString::from(resp.content_type.as_str());
                 r.set_mime_type(Some(&ct));
                 let acao_k = CefString::from("Access-Control-Allow-Origin");
-                let acao_v = CefString::from("https://discord.com");
+                let acao_v = CefString::from(allow_origin.as_str());
                 r.set_header_by_name(Some(&acao_k), Some(&acao_v), 1);
                 if let Some((ref k, ref v)) = resp.extra_header {
                     let ck = CefString::from(k.as_str());
@@ -369,7 +403,7 @@ wrap_resource_handler! {
             _callback: Option<&mut ResourceReadCallback>,
         ) -> ::std::os::raw::c_int {
             let mut guard = self.response.lock().unwrap();
-            let Some((ref resp, ref mut offset)) = *guard else {
+            let Some((ref resp, ref mut offset, _)) = *guard else {
                 if let Some(br) = bytes_read { *br = 0; }
                 return 0;
             };

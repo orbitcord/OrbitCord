@@ -260,6 +260,19 @@
         let scale = density;
         if (height * scale > maxSide) scale = maxSide / height;
         if (width * scale * height * scale > maxArea) scale = Math.sqrt(maxArea / (width * height));
+        const channel = window.Lowcord.store?.("ChannelStore")?.getChannel(window.Lowcord.store?.("SelectedChannelStore")?.getChannelId());
+        const stamp = new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", ".");
+        const name = `${(channel?.name || "Chat").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "Chat"} ${stamp}.png`;
+        if (extensions.options.captureReview === false && scale === density && native()?.stitchImages) {
+            try {
+                const rawFrames = await Promise.all(segments.map(async s => new Uint8Array(await s.blob.arrayBuffer())));
+                const png = new Uint8Array(await native().stitchImages(rawFrames));
+                await native().copyImage(png);
+                toast("Chat image copied. Paste it anywhere, or save it as a file.", false,
+                    { label: "Save…", onClick: () => native().saveImage(png, name).catch(() => toast("Couldn't save the image", true)) });
+                return { width: Math.round(width * scale), height: Math.round(height * scale), segments: segments.length };
+            } catch { /* Fall back to OffscreenCanvas */ }
+        }
         const canvas = new OffscreenCanvas(Math.round(width * scale), Math.round(height * scale));
         const context = canvas.getContext("2d");
         context.fillStyle = background && background !== "rgba(0, 0, 0, 0)" ? background : "#313338";
@@ -276,9 +289,6 @@
             context.drawImage(bitmap, 0, top, canvas.width, bottom - top);
             bitmap.close();
         }
-        const channel = window.Lowcord.store?.("ChannelStore")?.getChannel(window.Lowcord.store?.("SelectedChannelStore")?.getChannelId());
-        const stamp = new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", ".");
-        const name = `${(channel?.name || "Chat").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "Chat"} ${stamp}.png`;
         if (extensions.options.captureReview !== false) {
             await preview(canvas, scale, redactions, messageRegions);
             return { width: canvas.width, height: canvas.height, segments: segments.length };

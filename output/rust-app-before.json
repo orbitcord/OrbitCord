@@ -1,0 +1,986 @@
+{
+  "environment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M4 Max",
+    "ramGiB": 64,
+    "node": "v22.23.2",
+    "recordedAt": "2026-12-03T23:46:43.043Z"
+  },
+  "scenario": "idle",
+  "iterations": 3,
+  "rows": [
+    50,
+    200,
+    500
+  ],
+  "variants": [
+    {
+      "name": "current",
+      "directory": "/Users/yashsirmour/Documents/Vibe project/lowcord/"
+    }
+  ],
+  "results": [
+    {
+      "scenario": "startup",
+      "variant": "current",
+      "repeat": 0,
+      "startupMs": 646.001166,
+      "preloadBytes": 831513,
+      "electron": "44.5.1",
+      "node": "24.21.0",
+      "metrics": [
+        {
+          "cpu": {
+            "cumulativeCPUUsage": 0.244395,
+            "percentCPUUsage": 0,
+            "idleWakeupsPerSecond": 0
+          },
+          "pid": 5570,
+          "type": "Browser",
+          "creationTime": 1796341603225.24,
+          "memory": {
+            "workingSetSize": 155344,
+            "peakWorkingSetSize": 155344
+          },
+          "sandboxed": false
+        },
+        {
+          "cpu": {
+            "cumulativeCPUUsage": 0.069945,
+            "percentCPUUsage": 0,
+            "idleWakeupsPerSecond": 0
+          },
+          "pid": 5572,
+          "type": "GPU",
+          "creationTime": 1796341603531.616,
+          "serviceName": "GPU",
+          "memory": {
+            "workingSetSize": 63120,
+            "peakWorkingSetSize": 63120
+          },
+          "sandboxed": true
+        },
+        {
+          "cpu": {
+            "cumulativeCPUUsage": 0.044417,
+            "percentCPUUsage": 0,
+            "idleWakeupsPerSecond": 0
+          },
+          "pid": 5573,
+          "type": "Utility",
+          "creationTime": 1796341603549.855,
+          "serviceName": "network.mojom.NetworkService",
+          "name": "Network Service",
+          "memory": {
+            "workingSetSize": 39968,
+            "peakWorkingSetSize": 39968
+          },
+          "sandboxed": true
+        },
+        {
+          "cpu": {
+            "cumulativeCPUUsage": 0.111499,
+            "percentCPUUsage": 0,
+            "idleWakeupsPerSecond": 0
+          },
+          "pid": 5574,
+          "type": "Tab",
+          "creationTime": 1796341603638.467,
+          "memory": {
+            "workingSetSize": 110144,
+            "peakWorkingSetSize": 110144
+          },
+          "sandboxed": true
+        }
+      ],
+      "updaterLoaded": false,
+      "mainModules": 11,
+      "mainHeapMiB": 4.524051666259766,
+      "mainRssMiB": 151.65625
+    },
+    {
+      "scenario": "playback",
+      "variant": "current",
+      "repeat": 0,
+      "firstFrameMs": [
+        299.89999997615814,
+        6.700000047683716,
+        8.800000071525574,
+        6.899999976158142,
+        8,
+        8,
+        7.900000095367432,
+        8.5,
+        7.900000095367432,
+        8.200000047683716,
+        8.100000023841858,
+        8.300000071525574
+      ],
+      "medianMs": 8.100000023841858,
+      "p95Ms": 299.89999997615814
+    },
+    {
+      "scenario": "idle",
+      "variant": "current",
+      "repeat": 0,
+      "samples": [
+        [
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.389578,
+              "percentCPUUsage": 0.024116382694138433,
+              "idleWakeupsPerSecond": 3
+            },
+            "pid": 5570,
+            "type": "Browser",
+            "creationTime": 1796341603225.24,
+            "memory": {
+              "workingSetSize": 169856,
+              "peakWorkingSetSize": 170016
+            },
+            "sandboxed": false
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.161011,
+              "percentCPUUsage": 0.12115331093572948,
+              "idleWakeupsPerSecond": 103
+            },
+            "pid": 5572,
+            "type": "GPU",
+            "creationTime": 1796341603531.616,
+            "serviceName": "GPU",
+            "memory": {
+              "workingSetSize": 72096,
+              "peakWorkingSetSize": 76272
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.048428,
+              "percentCPUUsage": 0,
+              "idleWakeupsPerSecond": 0
+            },
+            "pid": 5573,
+            "type": "Utility",
+            "creationTime": 1796341603549.855,
+            "serviceName": "network.mojom.NetworkService",
+            "name": "Network Service",
+            "memory": {
+              "workingSetSize": 40304,
+              "peakWorkingSetSize": 40304
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.35233,
+              "percentCPUUsage": 0.23123370027590265,
+              "idleWakeupsPerSecond": 55
+            },
+            "pid": 5574,
+            "type": "Tab",
+            "creationTime": 1796341603638.467,
+            "memory": {
+              "workingSetSize": 139968,
+              "peakWorkingSetSize": 140080
+            },
+            "sandboxed": true
+          }
+        ],
+        [
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.39185,
+              "percentCPUUsage": 0.014126893327032606,
+              "idleWakeupsPerSecond": 0
+            },
+            "pid": 5570,
+            "type": "Browser",
+            "creationTime": 1796341603225.24,
+            "memory": {
+              "workingSetSize": 169856,
+              "peakWorkingSetSize": 170016
+            },
+            "sandboxed": false
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.180837,
+              "percentCPUUsage": 0.12326744147874175,
+              "idleWakeupsPerSecond": 99
+            },
+            "pid": 5572,
+            "type": "GPU",
+            "creationTime": 1796341603531.616,
+            "serviceName": "GPU",
+            "memory": {
+              "workingSetSize": 72096,
+              "peakWorkingSetSize": 76272
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.048428,
+              "percentCPUUsage": 0,
+              "idleWakeupsPerSecond": 0
+            },
+            "pid": 5573,
+            "type": "Utility",
+            "creationTime": 1796341603549.855,
+            "serviceName": "network.mojom.NetworkService",
+            "name": "Network Service",
+            "memory": {
+              "workingSetSize": 40304,
+              "peakWorkingSetSize": 40304
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.395401,
+              "percentCPUUsage": 0.26790006060732724,
+              "idleWakeupsPerSecond": 47
+            },
+            "pid": 5574,
+            "type": "Tab",
+            "creationTime": 1796341603638.467,
+            "memory": {
+              "workingSetSize": 139984,
+              "peakWorkingSetSize": 140080
+            },
+            "sandboxed": true
+          }
+        ],
+        [
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.396899,
+              "percentCPUUsage": 0.03140312834618401,
+              "idleWakeupsPerSecond": 4
+            },
+            "pid": 5570,
+            "type": "Browser",
+            "creationTime": 1796341603225.24,
+            "memory": {
+              "workingSetSize": 169776,
+              "peakWorkingSetSize": 170016
+            },
+            "sandboxed": false
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.202113,
+              "percentCPUUsage": 0.13228710704337446,
+              "idleWakeupsPerSecond": 109
+            },
+            "pid": 5572,
+            "type": "GPU",
+            "creationTime": 1796341603531.616,
+            "serviceName": "GPU",
+            "memory": {
+              "workingSetSize": 72128,
+              "peakWorkingSetSize": 76272
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.048559,
+              "percentCPUUsage": 0.0008143581664085586,
+              "idleWakeupsPerSecond": 1
+            },
+            "pid": 5573,
+            "type": "Utility",
+            "creationTime": 1796341603549.855,
+            "serviceName": "network.mojom.NetworkService",
+            "name": "Network Service",
+            "memory": {
+              "workingSetSize": 40336,
+              "peakWorkingSetSize": 40336
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.439298,
+              "percentCPUUsage": 0.2728316666467778,
+              "idleWakeupsPerSecond": 44
+            },
+            "pid": 5574,
+            "type": "Tab",
+            "creationTime": 1796341603638.467,
+            "memory": {
+              "workingSetSize": 140720,
+              "peakWorkingSetSize": 140720
+            },
+            "sandboxed": true
+          }
+        ]
+      ],
+      "native": [
+        {
+          "pid": 5571,
+          "rssMiB": 11.25
+        }
+      ],
+      "meanCpuPercent": 0.4063780165072057,
+      "meanWorkingSetMiB": 412.5729166666667
+    },
+    {
+      "scenario": "startup",
+      "variant": "current",
+      "repeat": 1,
+      "startupMs": 420.249417,
+      "preloadBytes": 831513,
+      "electron": "44.5.1",
+      "node": "24.21.0",
+      "metrics": [
+        {
+          "cpu": {
+            "cumulativeCPUUsage": 0.195121,
+            "percentCPUUsage": 0,
+            "idleWakeupsPerSecond": 0
+          },
+          "pid": 5598,
+          "type": "Browser",
+          "creationTime": 1796341608952.527,
+          "memory": {
+            "workingSetSize": 155376,
+            "peakWorkingSetSize": 155376
+          },
+          "sandboxed": false
+        },
+        {
+          "cpu": {
+            "cumulativeCPUUsage": 0.065247,
+            "percentCPUUsage": 0,
+            "idleWakeupsPerSecond": 0
+          },
+          "pid": 5601,
+          "type": "GPU",
+          "creationTime": 1796341609056.55,
+          "serviceName": "GPU",
+          "memory": {
+            "workingSetSize": 71952,
+            "peakWorkingSetSize": 71952
+          },
+          "sandboxed": true
+        },
+        {
+          "cpu": {
+            "cumulativeCPUUsage": 0.040114,
+            "percentCPUUsage": 0,
+            "idleWakeupsPerSecond": 0
+          },
+          "pid": 5602,
+          "type": "Utility",
+          "creationTime": 1796341609059.414,
+          "serviceName": "network.mojom.NetworkService",
+          "name": "Network Service",
+          "memory": {
+            "workingSetSize": 40096,
+            "peakWorkingSetSize": 40096
+          },
+          "sandboxed": true
+        },
+        {
+          "cpu": {
+            "cumulativeCPUUsage": 0.100089,
+            "percentCPUUsage": 0,
+            "idleWakeupsPerSecond": 0
+          },
+          "pid": 5603,
+          "type": "Tab",
+          "creationTime": 1796341609095.619,
+          "memory": {
+            "workingSetSize": 110480,
+            "peakWorkingSetSize": 110480
+          },
+          "sandboxed": true
+        }
+      ],
+      "updaterLoaded": false,
+      "mainModules": 11,
+      "mainHeapMiB": 4.525562286376953,
+      "mainRssMiB": 151.703125
+    },
+    {
+      "scenario": "playback",
+      "variant": "current",
+      "repeat": 1,
+      "firstFrameMs": [
+        300.3000000715256,
+        7,
+        9.099999904632568,
+        8.400000095367432,
+        8.300000071525574,
+        8.399999976158142,
+        8.299999952316284,
+        8.200000047683716,
+        8.100000023841858,
+        9,
+        7.100000023841858,
+        8.200000047683716
+      ],
+      "medianMs": 8.300000071525574,
+      "p95Ms": 300.3000000715256
+    },
+    {
+      "scenario": "idle",
+      "variant": "current",
+      "repeat": 1,
+      "samples": [
+        [
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.336495,
+              "percentCPUUsage": 0.023358720290394416,
+              "idleWakeupsPerSecond": 3
+            },
+            "pid": 5598,
+            "type": "Browser",
+            "creationTime": 1796341608952.527,
+            "memory": {
+              "workingSetSize": 169920,
+              "peakWorkingSetSize": 170080
+            },
+            "sandboxed": false
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.140839,
+              "percentCPUUsage": 0.10673306895783258,
+              "idleWakeupsPerSecond": 103
+            },
+            "pid": 5601,
+            "type": "GPU",
+            "creationTime": 1796341609056.55,
+            "serviceName": "GPU",
+            "memory": {
+              "workingSetSize": 72528,
+              "peakWorkingSetSize": 76672
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.043956,
+              "percentCPUUsage": 0,
+              "idleWakeupsPerSecond": 0
+            },
+            "pid": 5602,
+            "type": "Utility",
+            "creationTime": 1796341609059.414,
+            "serviceName": "network.mojom.NetworkService",
+            "name": "Network Service",
+            "memory": {
+              "workingSetSize": 40448,
+              "peakWorkingSetSize": 40448
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.318091,
+              "percentCPUUsage": 0.1994076903255589,
+              "idleWakeupsPerSecond": 49
+            },
+            "pid": 5603,
+            "type": "Tab",
+            "creationTime": 1796341609095.619,
+            "memory": {
+              "workingSetSize": 140384,
+              "peakWorkingSetSize": 140416
+            },
+            "sandboxed": true
+          }
+        ],
+        [
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.347911,
+              "percentCPUUsage": 0.07085993270540938,
+              "idleWakeupsPerSecond": 0
+            },
+            "pid": 5598,
+            "type": "Browser",
+            "creationTime": 1796341608952.527,
+            "memory": {
+              "workingSetSize": 170928,
+              "peakWorkingSetSize": 170992
+            },
+            "sandboxed": false
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.16929,
+              "percentCPUUsage": 0.17663441623911671,
+              "idleWakeupsPerSecond": 108
+            },
+            "pid": 5601,
+            "type": "GPU",
+            "creationTime": 1796341609056.55,
+            "serviceName": "GPU",
+            "memory": {
+              "workingSetSize": 76704,
+              "peakWorkingSetSize": 76736
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.043956,
+              "percentCPUUsage": 0,
+              "idleWakeupsPerSecond": 0
+            },
+            "pid": 5602,
+            "type": "Utility",
+            "creationTime": 1796341609059.414,
+            "serviceName": "network.mojom.NetworkService",
+            "name": "Network Service",
+            "memory": {
+              "workingSetSize": 40448,
+              "peakWorkingSetSize": 40448
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.35232,
+              "percentCPUUsage": 0.21251990530884396,
+              "idleWakeupsPerSecond": 44
+            },
+            "pid": 5603,
+            "type": "Tab",
+            "creationTime": 1796341609095.619,
+            "memory": {
+              "workingSetSize": 140400,
+              "peakWorkingSetSize": 140416
+            },
+            "sandboxed": true
+          }
+        ],
+        [
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.351312,
+              "percentCPUUsage": 0.021157002501266557,
+              "idleWakeupsPerSecond": 6
+            },
+            "pid": 5598,
+            "type": "Browser",
+            "creationTime": 1796341608952.527,
+            "memory": {
+              "workingSetSize": 170896,
+              "peakWorkingSetSize": 170992
+            },
+            "sandboxed": false
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.189408,
+              "percentCPUUsage": 0.12515116678361873,
+              "idleWakeupsPerSecond": 111
+            },
+            "pid": 5601,
+            "type": "GPU",
+            "creationTime": 1796341609056.55,
+            "serviceName": "GPU",
+            "memory": {
+              "workingSetSize": 72560,
+              "peakWorkingSetSize": 76768
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.044165,
+              "percentCPUUsage": 0.001300103112484175,
+              "idleWakeupsPerSecond": 1
+            },
+            "pid": 5602,
+            "type": "Utility",
+            "creationTime": 1796341609059.414,
+            "serviceName": "network.mojom.NetworkService",
+            "name": "Network Service",
+            "memory": {
+              "workingSetSize": 40480,
+              "peakWorkingSetSize": 40480
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.389629,
+              "percentCPUUsage": 0.2320610911131966,
+              "idleWakeupsPerSecond": 51
+            },
+            "pid": 5603,
+            "type": "Tab",
+            "creationTime": 1796341609095.619,
+            "memory": {
+              "workingSetSize": 141072,
+              "peakWorkingSetSize": 141104
+            },
+            "sandboxed": true
+          }
+        ]
+      ],
+      "native": [
+        {
+          "pid": 5600,
+          "rssMiB": 11.625
+        }
+      ],
+      "meanCpuPercent": 0.389727699112574,
+      "meanWorkingSetMiB": 415.6145833333333
+    },
+    {
+      "scenario": "startup",
+      "variant": "current",
+      "repeat": 2,
+      "startupMs": 431.123834,
+      "preloadBytes": 831513,
+      "electron": "44.5.1",
+      "node": "24.21.0",
+      "metrics": [
+        {
+          "cpu": {
+            "cumulativeCPUUsage": 0.202079,
+            "percentCPUUsage": 0,
+            "idleWakeupsPerSecond": 0
+          },
+          "pid": 5650,
+          "type": "Browser",
+          "creationTime": 1796341614481.104,
+          "memory": {
+            "workingSetSize": 155600,
+            "peakWorkingSetSize": 155600
+          },
+          "sandboxed": false
+        },
+        {
+          "cpu": {
+            "cumulativeCPUUsage": 0.065718,
+            "percentCPUUsage": 0,
+            "idleWakeupsPerSecond": 0
+          },
+          "pid": 5654,
+          "type": "GPU",
+          "creationTime": 1796341614588.72,
+          "serviceName": "GPU",
+          "memory": {
+            "workingSetSize": 69824,
+            "peakWorkingSetSize": 69824
+          },
+          "sandboxed": true
+        },
+        {
+          "cpu": {
+            "cumulativeCPUUsage": 0.044135,
+            "percentCPUUsage": 0,
+            "idleWakeupsPerSecond": 0
+          },
+          "pid": 5655,
+          "type": "Utility",
+          "creationTime": 1796341614589.319,
+          "serviceName": "network.mojom.NetworkService",
+          "name": "Network Service",
+          "memory": {
+            "workingSetSize": 40992,
+            "peakWorkingSetSize": 40992
+          },
+          "sandboxed": true
+        },
+        {
+          "cpu": {
+            "cumulativeCPUUsage": 0.10036,
+            "percentCPUUsage": 0,
+            "idleWakeupsPerSecond": 0
+          },
+          "pid": 5656,
+          "type": "Tab",
+          "creationTime": 1796341614631.674,
+          "memory": {
+            "workingSetSize": 110384,
+            "peakWorkingSetSize": 110384
+          },
+          "sandboxed": true
+        }
+      ],
+      "updaterLoaded": false,
+      "mainModules": 11,
+      "mainHeapMiB": 4.525672912597656,
+      "mainRssMiB": 151.9375
+    },
+    {
+      "scenario": "playback",
+      "variant": "current",
+      "repeat": 2,
+      "firstFrameMs": [
+        269.59999990463257,
+        7.400000095367432,
+        8.099999904632568,
+        8,
+        8.299999952316284,
+        8.099999904632568,
+        8.700000047683716,
+        7.199999928474426,
+        8.099999904632568,
+        8.299999952316284,
+        8,
+        9.200000047683716
+      ],
+      "medianMs": 8.099999904632568,
+      "p95Ms": 269.59999990463257
+    },
+    {
+      "scenario": "idle",
+      "variant": "current",
+      "repeat": 2,
+      "samples": [
+        [
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.343794,
+              "percentCPUUsage": 0.026197135746669344,
+              "idleWakeupsPerSecond": 3
+            },
+            "pid": 5650,
+            "type": "Browser",
+            "creationTime": 1796341614481.104,
+            "memory": {
+              "workingSetSize": 169920,
+              "peakWorkingSetSize": 170080
+            },
+            "sandboxed": false
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.142505,
+              "percentCPUUsage": 0.10425773367109557,
+              "idleWakeupsPerSecond": 104
+            },
+            "pid": 5654,
+            "type": "GPU",
+            "creationTime": 1796341614588.72,
+            "serviceName": "GPU",
+            "memory": {
+              "workingSetSize": 72496,
+              "peakWorkingSetSize": 76640
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.047235,
+              "percentCPUUsage": 0,
+              "idleWakeupsPerSecond": 0
+            },
+            "pid": 5655,
+            "type": "Utility",
+            "creationTime": 1796341614589.319,
+            "serviceName": "network.mojom.NetworkService",
+            "name": "Network Service",
+            "memory": {
+              "workingSetSize": 41344,
+              "peakWorkingSetSize": 41344
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.320058,
+              "percentCPUUsage": 0.20034768702598305,
+              "idleWakeupsPerSecond": 64
+            },
+            "pid": 5656,
+            "type": "Tab",
+            "creationTime": 1796341614631.674,
+            "memory": {
+              "workingSetSize": 140352,
+              "peakWorkingSetSize": 140400
+            },
+            "sandboxed": true
+          }
+        ],
+        [
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.345894,
+              "percentCPUUsage": 0.01306179397893593,
+              "idleWakeupsPerSecond": 0
+            },
+            "pid": 5650,
+            "type": "Browser",
+            "creationTime": 1796341614481.104,
+            "memory": {
+              "workingSetSize": 169920,
+              "peakWorkingSetSize": 170080
+            },
+            "sandboxed": false
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.160776,
+              "percentCPUUsage": 0.11368138798435451,
+              "idleWakeupsPerSecond": 100
+            },
+            "pid": 5654,
+            "type": "GPU",
+            "creationTime": 1796341614588.72,
+            "serviceName": "GPU",
+            "memory": {
+              "workingSetSize": 72464,
+              "peakWorkingSetSize": 76640
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.047235,
+              "percentCPUUsage": 0,
+              "idleWakeupsPerSecond": 0
+            },
+            "pid": 5655,
+            "type": "Utility",
+            "creationTime": 1796341614589.319,
+            "serviceName": "network.mojom.NetworkService",
+            "name": "Network Service",
+            "memory": {
+              "workingSetSize": 41344,
+              "peakWorkingSetSize": 41344
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.357298,
+              "percentCPUUsage": 0.23177261488303824,
+              "idleWakeupsPerSecond": 46
+            },
+            "pid": 5656,
+            "type": "Tab",
+            "creationTime": 1796341614631.674,
+            "memory": {
+              "workingSetSize": 140320,
+              "peakWorkingSetSize": 140400
+            },
+            "sandboxed": true
+          }
+        ],
+        [
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.348887,
+              "percentCPUUsage": 0.018666900174432295,
+              "idleWakeupsPerSecond": 3
+            },
+            "pid": 5650,
+            "type": "Browser",
+            "creationTime": 1796341614481.104,
+            "memory": {
+              "workingSetSize": 169920,
+              "peakWorkingSetSize": 170080
+            },
+            "sandboxed": false
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.180756,
+              "percentCPUUsage": 0.12459329456099759,
+              "idleWakeupsPerSecond": 109
+            },
+            "pid": 5654,
+            "type": "GPU",
+            "creationTime": 1796341614588.72,
+            "serviceName": "GPU",
+            "memory": {
+              "workingSetSize": 72496,
+              "peakWorkingSetSize": 76640
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.047426,
+              "percentCPUUsage": 0.001191048701544896,
+              "idleWakeupsPerSecond": 1
+            },
+            "pid": 5655,
+            "type": "Utility",
+            "creationTime": 1796341614589.319,
+            "serviceName": "network.mojom.NetworkService",
+            "name": "Network Service",
+            "memory": {
+              "workingSetSize": 41376,
+              "peakWorkingSetSize": 41376
+            },
+            "sandboxed": true
+          },
+          {
+            "cpu": {
+              "cumulativeCPUUsage": 0.397342,
+              "percentCPUUsage": 0.24970741504560134,
+              "idleWakeupsPerSecond": 39
+            },
+            "pid": 5656,
+            "type": "Tab",
+            "creationTime": 1796341614631.674,
+            "memory": {
+              "workingSetSize": 141040,
+              "peakWorkingSetSize": 141040
+            },
+            "sandboxed": true
+          }
+        ]
+      ],
+      "native": [
+        {
+          "pid": 5653,
+          "rssMiB": 11.171875
+        }
+      ],
+      "meanCpuPercent": 0.3611590039242176,
+      "meanWorkingSetMiB": 414.3854166666667
+    }
+  ],
+  "sources": {
+    "current": {
+      "src-tauri/injection/chat-appearance.js": "d6e6478af35a2c82d1694ba28da3ef72ace0ba1c2d5e5642624bda8b545dc016",
+      "src-tauri/injection/discord.js": "f9d3e5bfea6cf374705caa998ac701a3348bd69ad5fbe11f26c3f139bb43e332",
+      "src-tauri/injection/music-embeds.js": "18836a1296a10dde7e1521dbccbc0b45646428ccfde80ae5da762daf5e751f54",
+      "src-tauri/injection/social-embeds.js": "62a045c16c349a398e84e53410741f2a774fc6b2ba108ba5de930dd76578a41f",
+      "scripts/build.mjs": "f4906e718544fde46b39e8907ef6d2dfb27c7eb1a85375090fae3e9725e2c577",
+      "electron/social-posts.cjs": "6f2efd9aa9f1db9b3c21889356317e2c29a437eb86eaa10334f37f05b4c6f8dd",
+      "electron/main.cjs": "bdaeaa6752204dc727a520b6497d0dd7c23b4772c7a43c4ea5ac05d7846af365"
+    }
+  },
+  "summary": [
+    {
+      "scenario": "startup",
+      "variant": "current",
+      "startupMs": 431.123834,
+      "preloadBytes": 831513,
+      "mainModules": 11,
+      "mainHeapMiB": 4.525562286376953,
+      "mainRssMiB": 151.703125
+    },
+    {
+      "scenario": "idle",
+      "variant": "current",
+      "meanCpuPercent": 0.389727699112574,
+      "meanWorkingSetMiB": 414.3854166666667
+    },
+    {
+      "scenario": "playback",
+      "variant": "current",
+      "medianMs": 8.100000023841858,
+      "p95Ms": 299.89999997615814
+    }
+  ]
+}

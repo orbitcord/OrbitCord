@@ -33,6 +33,9 @@ ureq = { version = "2.12", default-features = false, features = ["tls", "gzip"] 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 notify-rust = "=4.18.0"
 
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1.12"
+
 [profile.release]
 lto = true
 codegen-units = 1

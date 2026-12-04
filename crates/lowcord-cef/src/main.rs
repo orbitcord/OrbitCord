@@ -6,6 +6,8 @@
 //! - Full OrbitCord UI/themes/chat-appearance injection built directly in Rust
 //! - Window geometry persistence, external link handoff, Dock badge, and background QoS
 mod injection;
+mod macos_menu;
+mod media_scheme;
 mod rpc;
 
 use cef::{
@@ -16,7 +18,9 @@ use cef::{
 use lowcord_native::{
     archive,
     extensions_engine::{self, RequestDecision},
+    priority,
 };
+use media_scheme::MediaSchemeHandlerFactory;
 use rpc::{IpcSchemeHandlerFactory, SharedState};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -347,6 +351,14 @@ wrap_window_delegate! {
         fn on_window_destroyed(&self, _window: Option<&mut Window>) {
             quit_message_loop();
         }
+
+        fn on_window_activation_changed(
+            &self,
+            _window: Option<&mut Window>,
+            active: ::std::os::raw::c_int,
+        ) {
+            let _ = priority::set_background(std::process::id(), active == 0);
+        }
     }
 }
 
@@ -355,14 +367,34 @@ wrap_browser_process_handler! {
         state: Arc<SharedState>,
         start_url: String,
         inject_js: Option<String>,
+        repo_root: Option<PathBuf>,
     }
 
     impl BrowserProcessHandler {
+        fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
+            if let (Some(cl), Some(root)) = (command_line, &self.repo_root) {
+                let k = CefString::from("lowcord-repo-root");
+                let v = CefString::from(root.to_string_lossy().as_ref());
+                cl.append_switch_with_value(Some(&k), Some(&v));
+            }
+        }
+
         fn on_context_initialized(&self) {
+            macos_menu::install_main_menu();
+
             let scheme = CefString::from("lowcord-ipc");
             let domain = CefString::from("rpc");
             let mut factory = IpcSchemeHandlerFactory::new(self.state.clone());
             register_scheme_handler_factory(Some(&scheme), Some(&domain), Some(&mut factory));
+
+            let media_scheme = CefString::from("lowcord-media");
+            let media_domain = CefString::from("media");
+            let mut media_factory = MediaSchemeHandlerFactory::new();
+            register_scheme_handler_factory(
+                Some(&media_scheme),
+                Some(&media_domain),
+                Some(&mut media_factory),
+            );
 
             let initial_bounds = self
                 .state
@@ -503,9 +535,10 @@ fn main() {
     let state = SharedState::new(data_dir.clone());
     let start_url =
         std::env::var("LOWCORD_TEST_URL").unwrap_or_else(|_| "https://discord.com/app".into());
-    let inject_js = repo_root().and_then(|r| injection::build_bundle(&r));
+    let root = repo_root();
+    let inject_js = root.as_ref().and_then(|r| injection::build_bundle(r));
 
-    let bp = OrbitBrowserProcessHandler::new(state, start_url, inject_js);
+    let bp = OrbitBrowserProcessHandler::new(state, start_url, inject_js, root);
     let mut app = OrbitApp::new(bp);
 
     let code = execute_process(Some(args.as_main_args()), Some(&mut app), std::ptr::null_mut());

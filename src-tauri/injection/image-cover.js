@@ -331,17 +331,50 @@
             closeButton.focus();
         });
     }
+    function decomposeMatrix(m) {
+        const a = Math.round(m.a), b = Math.round(m.b), c = Math.round(m.c), d = Math.round(m.d);
+        if (a === 1 && b === 0 && c === 0 && d === 1) return { rotate: 0, flipH: false, flipV: false };
+        if (a === 0 && b === 1 && c === -1 && d === 0) return { rotate: 90, flipH: false, flipV: false };
+        if (a === -1 && b === 0 && c === 0 && d === -1) return { rotate: 180, flipH: false, flipV: false };
+        if (a === 0 && b === -1 && c === 1 && d === 0) return { rotate: 270, flipH: false, flipV: false };
+        if (a === -1 && b === 0 && c === 0 && d === 1) return { rotate: 0, flipH: true, flipV: false };
+        if (a === 1 && b === 0 && c === 0 && d === -1) return { rotate: 0, flipH: false, flipV: true };
+        if (a === 0 && b === -1 && c === -1 && d === 0) return { rotate: 90, flipH: true, flipV: false };
+        if (a === 0 && b === 1 && c === 1 && d === 0) return { rotate: 90, flipH: false, flipV: true };
+        return null;
+    }
     async function encode(bitmap, edit, file) {
         const crop = cropOf(edit);
         const x = Math.round(crop.x), y = Math.round(crop.y);
         const width = Math.max(1, Math.round(crop.x + crop.width) - x), height = Math.max(1, Math.round(crop.y + crop.height) - y);
+        const jpeg = /jpe?g$/i.test(file.type) || /\.jpe?g$/i.test(file.name);
+        const nativeEdit = window.__LOWCORD_NATIVE__?.editImage;
+        const ops = !jpeg && nativeEdit ? decomposeMatrix(edit.matrix) : null;
+        if (ops && file.size > 0 && file.size <= 64 * 1024 * 1024) {
+            try {
+                const raw = new Uint8Array(await file.arrayBuffer());
+                const spec = {
+                    ...ops,
+                    crop: { x: Math.max(0, x), y: Math.max(0, y), width, height },
+                    boxes: edit.boxes.map(b => ({
+                        x: Math.max(0, Math.floor(b.x)),
+                        y: Math.max(0, Math.floor(b.y)),
+                        width: Math.max(1, Math.ceil(b.width) + 1),
+                        height: Math.max(1, Math.ceil(b.height) + 1),
+                    })),
+                };
+                const out = await nativeEdit(raw, spec);
+                if (out?.byteLength > 8) {
+                    return new File([out], file.name.replace(/\.[^.]*$/, "") + ".png", { type: "image/png", lastModified: 0 });
+                }
+            } catch { /* Fall back to OffscreenCanvas */ }
+        }
         const canvas = new OffscreenCanvas(width, height), context = canvas.getContext("2d");
         context.setTransform(new DOMMatrix([1, 0, 0, 1, -x, -y]).multiply(edit.matrix));
         context.drawImage(bitmap, 0, 0);
         context.setTransform(1, 0, 0, 1, -x, -y);
         context.fillStyle = fill;
         for (const box of edit.boxes) context.fillRect(Math.floor(box.x), Math.floor(box.y), Math.ceil(box.width) + 1, Math.ceil(box.height) + 1);
-        const jpeg = /jpe?g$/i.test(file.type) || /\.jpe?g$/i.test(file.name);
         const blob = await canvas.convertToBlob(jpeg ? { type: "image/jpeg", quality: .92 } : { type: "image/png" });
         return new File([blob], jpeg ? file.name : file.name.replace(/\.[^.]*$/, "") + ".png", { type: blob.type, lastModified: 0 });
     }
