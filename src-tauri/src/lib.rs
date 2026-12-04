@@ -1,5 +1,6 @@
 pub mod archive;
 pub mod backend;
+pub mod extensions_engine;
 pub mod gif;
 pub mod http_engine;
 pub mod image;

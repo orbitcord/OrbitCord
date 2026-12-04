@@ -288,6 +288,28 @@ mod macos {
         }
     }
 
+    pub fn set_dock_badge(label: &str) -> Result<(), String> {
+        unsafe {
+            let pool = objc_autoreleasePoolPush();
+            let result = (|| -> Result<(), String> {
+                let app_cls = cls(b"NSApplication\0");
+                let app = msg0(app_cls, sel(b"sharedApplication\0"));
+                if app.is_null() {
+                    return Ok(());
+                }
+                let tile = msg0(app, sel(b"dockTile\0"));
+                if tile.is_null() {
+                    return Ok(());
+                }
+                let ns_label = nsstring(label)?;
+                msg1_void(tile, sel(b"setBadgeLabel:\0"), ns_label);
+                Ok(())
+            })();
+            objc_autoreleasePoolPop(pool);
+            result
+        }
+    }
+
     pub fn deliver_notification(title: &str, body: &str) -> Result<(), String> {
         unsafe {
             let pool = objc_autoreleasePoolPush();
@@ -328,6 +350,25 @@ pub fn set_macos_bundle_icon(bundle: &str, icon_path: Option<&str>) -> Result<()
     {
         let _ = (bundle, icon_path);
         Err("macOS bundle icons are only supported on macOS".into())
+    }
+}
+
+pub fn set_dock_badge(count: u32) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let label = if count == 0 {
+            String::new()
+        } else if count > 99 {
+            "99+".to_string()
+        } else {
+            count.to_string()
+        };
+        macos::set_dock_badge(&label)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = count;
+        Ok(())
     }
 }
 

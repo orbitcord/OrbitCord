@@ -1,8 +1,9 @@
 //! Node-API (N-API v8) entry point exposing all 8 OrbitCord Rust subsystems in-process.
 use crate::napi_sys::*;
 use crate::{
-    archive, backend, gif, http_engine, image, image_ops, iso_scrub, media_pipeline, media_server,
-    mp4_mux, os_native, parsers, platform_icons, updater, video_pipeline,
+    archive, backend, extensions_engine, gif, http_engine, image, image_ops, iso_scrub,
+    media_pipeline, media_server, mp4_mux, os_native, parsers, platform_icons, updater,
+    video_pipeline,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -1247,6 +1248,64 @@ unsafe extern "C" fn fn_fetch_latest_release(
     )
 }
 
+unsafe extern "C" fn fn_clean_url(env: napi_env, info: napi_callback_info) -> napi_value {
+    let (argc, argv) = get_args::<1>(env, info);
+    if argc < 1 {
+        return throw_error(env, "cleanUrl(url) requires 1 arg");
+    }
+    match get_string(env, argv[0]) {
+        Ok(u) => to_string(env, &extensions_engine::clean_url(&u)),
+        Err(e) => throw_error(env, &e),
+    }
+}
+
+unsafe extern "C" fn fn_translate_text(env: napi_env, info: napi_callback_info) -> napi_value {
+    let (argc, argv) = get_args::<2>(env, info);
+    if argc < 2 {
+        return throw_error(env, "translateText(text, targetLang) requires 2 args");
+    }
+    let text = match get_string(env, argv[0]) {
+        Ok(s) => s,
+        Err(e) => return throw_error(env, &e),
+    };
+    let lang = match get_string(env, argv[1]) {
+        Ok(s) => s,
+        Err(e) => return throw_error(env, &e),
+    };
+    spawn_async(
+        env,
+        "lowcord_translate_text",
+        move || extensions_engine::translate_text(&text, &lang),
+        |env, val| json_to_napi(env, &val),
+    )
+}
+
+unsafe extern "C" fn fn_assemble_theme_css(env: napi_env, info: napi_callback_info) -> napi_value {
+    let (argc, argv) = get_args::<2>(env, info);
+    if argc < 2 {
+        return throw_error(env, "assembleThemeCss(themesCss, activeTheme) requires 2 args");
+    }
+    let css = match get_string(env, argv[0]) {
+        Ok(s) => s,
+        Err(e) => return throw_error(env, &e),
+    };
+    let active = match get_string(env, argv[1]) {
+        Ok(s) => s,
+        Err(e) => return throw_error(env, &e),
+    };
+    to_string(env, &extensions_engine::assemble_theme_css(&css, &active))
+}
+
+unsafe extern "C" fn fn_set_dock_badge(env: napi_env, info: napi_callback_info) -> napi_value {
+    let (argc, argv) = get_args::<1>(env, info);
+    if argc < 1 {
+        return null(env);
+    }
+    let count = get_u32(env, argv[0]).unwrap_or(0);
+    let _ = platform_icons::set_dock_badge(count);
+    null(env)
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn napi_register_module_v1(
     env: napi_env,
@@ -1310,5 +1369,10 @@ pub unsafe extern "C" fn napi_register_module_v1(
     export_fn(env, exports, "touchIdAvailable", fn_touch_id_available);
     export_fn(env, exports, "isNewerVersion", fn_is_newer_version);
     export_fn(env, exports, "fetchLatestRelease", fn_fetch_latest_release);
+    // Extensions Engine & Dock Badge
+    export_fn(env, exports, "cleanUrl", fn_clean_url);
+    export_fn(env, exports, "translateText", fn_translate_text);
+    export_fn(env, exports, "assembleThemeCss", fn_assemble_theme_css);
+    export_fn(env, exports, "setDockBadge", fn_set_dock_badge);
     exports
 }

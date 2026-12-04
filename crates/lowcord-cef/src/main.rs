@@ -1,14 +1,26 @@
 //! OrbitCord Tier 2: Pure Rust + Chromium Embedded Framework (CEF) desktop shell.
-//! Runs Discord in codec-enabled Chromium with ZERO Node.js and ZERO Electron,
-//! directly calling `lowcord_native` Rust modules in-process.
+//! Runs Discord in codec-enabled Chromium with ZERO Node.js and ZERO Electron:
+//! - Privileged `lowcord-ipc://` Rust scheme exposing all `lowcord_native` modules
+//! - Native Rust network-level extensions (`noTracking`, `silentTyping`, `youtubeAdblock`, `fullQualityImages`)
+//! - Native Rust download handler running `archive::inspect_path` on downloaded attachments
+//! - Full OrbitCord UI/themes/chat-appearance injection built directly in Rust
+//! - Window geometry persistence, external link handoff, Dock badge, and background QoS
+mod injection;
+mod rpc;
+
 use cef::{
     args::Args, rc::*, wrap_app, wrap_browser_process_handler, wrap_browser_view_delegate,
-    wrap_client, wrap_life_span_handler, wrap_load_handler, wrap_window_delegate, *,
+    wrap_client, wrap_download_handler, wrap_life_span_handler, wrap_load_handler,
+    wrap_request_handler, wrap_resource_request_handler, wrap_window_delegate, *,
 };
-use lowcord_native::backend::Backend;
+use lowcord_native::{
+    archive,
+    extensions_engine::{self, RequestDecision},
+};
+use rpc::{IpcSchemeHandlerFactory, SharedState};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 fn default_data_dir() -> PathBuf {
     if let Ok(custom) = std::env::var("LOWCORD_TEST_DATA") {
@@ -32,28 +44,140 @@ fn default_data_dir() -> PathBuf {
     std::env::temp_dir().join("OrbitCord-CEF")
 }
 
-fn load_injection_bundle() -> Option<String> {
-    // Load OrbitCord's CSS theme & chat-appearance baseline when running from repo.
-    let root = std::env::var("LOWCORD_REPO_ROOT")
+fn repo_root() -> Option<PathBuf> {
+    std::env::var("LOWCORD_REPO_ROOT")
         .ok()
         .map(PathBuf::from)
-        .or_else(|| std::env::current_dir().ok())?;
-    let inj = root.join("src-tauri/injection");
-    if !inj.join("themes.css").exists() {
-        return None;
-    }
-    let ui_css = std::fs::read_to_string(inj.join("lowcord-ui.css")).unwrap_or_default();
-    let app_css = std::fs::read_to_string(inj.join("chat-appearance.css")).unwrap_or_default();
-    let combined = format!("{ui_css}\n{app_css}");
-    let json_css = serde_json::to_string(&combined).ok()?;
-    Some(format!(
-        "(() => {{ if (window.__LOWCORD_CEF_CSS__) return; window.__LOWCORD_CEF_CSS__ = true; const s = document.createElement('style'); s.id = 'lowcord-cef-style'; s.textContent = {json_css}; (document.head || document.documentElement).appendChild(s); }})();"
-    ))
+        .or_else(|| std::env::current_dir().ok())
 }
+
+// --- Native Rust Network-Level Extensions (No Tracking, Silent Typing, YT Adblock, Full-Quality Images) ---
+
+wrap_resource_request_handler! {
+    struct OrbitResourceRequestHandler {
+        state: Arc<SharedState>,
+    }
+
+    impl ResourceRequestHandler {
+        fn on_before_resource_load(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            let Some(req) = request else {
+                return ReturnValue::CONTINUE;
+            };
+            let url = CefString::from(&req.url()).to_string();
+            let method = CefString::from(&req.method()).to_string();
+            let prefs = self.state.prefs.lock().unwrap().clone();
+            match extensions_engine::evaluate_request(&url, &method, &prefs) {
+                RequestDecision::Allow => ReturnValue::CONTINUE,
+                RequestDecision::Block(_ext) => ReturnValue::CANCEL,
+                RequestDecision::Redirect(next_url) => {
+                    let u = CefString::from(next_url.as_str());
+                    req.set_url(Some(&u));
+                    ReturnValue::CONTINUE
+                }
+            }
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct OrbitRequestHandler {
+        state: Arc<SharedState>,
+    }
+
+    impl RequestHandler {
+        fn resource_request_handler(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            _is_navigation: ::std::os::raw::c_int,
+            _is_download: ::std::os::raw::c_int,
+            _request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
+        ) -> Option<ResourceRequestHandler> {
+            Some(OrbitResourceRequestHandler::new(self.state.clone()))
+        }
+    }
+}
+
+// --- Native Download Handler + Rust Attachment Security Inspector ---
+
+wrap_download_handler! {
+    struct OrbitDownloadHandler {}
+
+    impl DownloadHandler {
+        fn can_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            _url: Option<&CefString>,
+            _request_method: Option<&CefString>,
+        ) -> ::std::os::raw::c_int {
+            1
+        }
+
+        fn on_before_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            _download_item: Option<&mut DownloadItem>,
+            suggested_name: Option<&CefString>,
+            callback: Option<&mut BeforeDownloadCallback>,
+        ) -> ::std::os::raw::c_int {
+            if let Some(cb) = callback {
+                let empty = CefString::from("");
+                cb.cont(suggested_name.or(Some(&empty)), 1);
+            }
+            1
+        }
+
+        fn on_download_updated(
+            &self,
+            browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            _callback: Option<&mut DownloadItemCallback>,
+        ) {
+            let Some(item) = download_item else { return };
+            if item.is_complete() == 0 {
+                return;
+            }
+            let full_path = CefString::from(&item.full_path()).to_string();
+            let suggested = CefString::from(&item.suggested_file_name()).to_string();
+            if full_path.is_empty() {
+                return;
+            }
+            if let Ok(report) = archive::inspect_path(std::path::Path::new(&full_path), &suggested) {
+                if let Some(b) = browser {
+                    if let Some(frame) = b.main_frame() {
+                        let payload = json!({
+                            "name": suggested,
+                            "path": full_path,
+                            "result": report,
+                        });
+                        if let Ok(serialized) = serde_json::to_string(&payload) {
+                            let js = format!(
+                                "window.__lowcordEmitAttachmentInspection && window.__lowcordEmitAttachmentInspection({serialized});"
+                            );
+                            let code = CefString::from(js.as_str());
+                            let empty = CefString::from("");
+                            frame.execute_java_script(Some(&code), Some(&empty), 0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- LifeSpan & Load Handlers ---
 
 wrap_life_span_handler! {
     struct OrbitLifeSpanHandler {
-        backend: Arc<Mutex<Backend>>,
+        state: Arc<SharedState>,
     }
 
     impl LifeSpanHandler {
@@ -74,14 +198,19 @@ wrap_life_span_handler! {
             _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
             if let Some(u) = target_url {
-                let url_str = u.to_string();
-                if url_str.starts_with("http://") || url_str.starts_with("https://") {
-                    if let Ok(mut b) = self.backend.lock() {
-                        let _ = b.execute("open_external", json!({ "url": url_str }));
+                let raw = u.to_string();
+                if raw.starts_with("http://") || raw.starts_with("https://") {
+                    let prefs = self.state.prefs.lock().unwrap().clone();
+                    let final_url = if prefs.clean_urls {
+                        extensions_engine::clean_url(&raw)
+                    } else {
+                        raw
+                    };
+                    if let Ok(mut b) = self.state.backend.lock() {
+                        let _ = b.execute("open_external", json!({ "url": final_url }));
                     }
                 }
             }
-            // Cancel Chromium popup; opened cleanly in the user's default browser.
             1
         }
     }
@@ -93,6 +222,26 @@ wrap_load_handler! {
     }
 
     impl LoadHandler {
+        fn on_load_start(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _transition_type: TransitionType,
+        ) {
+            // Inject at document start (before Discord's bundle removes
+            // window.localStorage and populates webpackChunkdiscord_app).
+            if let (Some(js), Some(f)) = (&self.inject_js, frame) {
+                if f.is_main() != 0 {
+                    let url = CefString::from(&f.url()).to_string();
+                    if url.starts_with("https://discord.com/") || url.starts_with("http://127.0.0.1:") {
+                        let code = CefString::from(js.as_str());
+                        let empty = CefString::from("");
+                        f.execute_java_script(Some(&code), Some(&empty), 0);
+                    }
+                }
+            }
+        }
+
         fn on_load_end(
             &self,
             _browser: Option<&mut Browser>,
@@ -102,7 +251,7 @@ wrap_load_handler! {
             if let (Some(js), Some(f)) = (&self.inject_js, frame) {
                 if f.is_main() != 0 {
                     let url = CefString::from(&f.url()).to_string();
-                    if url.starts_with("https://discord.com/") {
+                    if url.starts_with("https://discord.com/") || url.starts_with("http://127.0.0.1:") {
                         let code = CefString::from(js.as_str());
                         let empty = CefString::from("");
                         f.execute_java_script(Some(&code), Some(&empty), 0);
@@ -117,6 +266,8 @@ wrap_client! {
     struct OrbitClient {
         life_span: LifeSpanHandler,
         load: LoadHandler,
+        request: RequestHandler,
+        download: DownloadHandler,
     }
 
     impl Client {
@@ -125,6 +276,12 @@ wrap_client! {
         }
         fn load_handler(&self) -> Option<LoadHandler> {
             Some(self.load.clone())
+        }
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(self.request.clone())
+        }
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(self.download.clone())
         }
     }
 }
@@ -138,7 +295,7 @@ wrap_browser_view_delegate! {
 wrap_window_delegate! {
     struct OrbitWindowDelegate {
         browser_view: BrowserView,
-        backend: Arc<Mutex<Backend>>,
+        state: Arc<SharedState>,
         initial_bounds: (i32, i32, i32, i32, bool),
     }
 
@@ -171,7 +328,7 @@ wrap_window_delegate! {
                 let b = w.bounds();
                 let maximized = w.is_maximized() != 0;
                 if b.width >= 520 && b.height >= 400 {
-                    if let Ok(mut backend) = self.backend.lock() {
+                    if let Ok(mut backend) = self.state.backend.lock() {
                         let _ = backend.execute(
                             "save_window_state",
                             json!({
@@ -195,14 +352,20 @@ wrap_window_delegate! {
 
 wrap_browser_process_handler! {
     struct OrbitBrowserProcessHandler {
-        backend: Arc<Mutex<Backend>>,
+        state: Arc<SharedState>,
         start_url: String,
         inject_js: Option<String>,
     }
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
+            let scheme = CefString::from("lowcord-ipc");
+            let domain = CefString::from("rpc");
+            let mut factory = IpcSchemeHandlerFactory::new(self.state.clone());
+            register_scheme_handler_factory(Some(&scheme), Some(&domain), Some(&mut factory));
+
             let initial_bounds = self
+                .state
                 .backend
                 .lock()
                 .ok()
@@ -219,9 +382,11 @@ wrap_browser_process_handler! {
                 })
                 .unwrap_or((100, 100, 1280, 800, false));
 
-            let life_span = OrbitLifeSpanHandler::new(self.backend.clone());
+            let life_span = OrbitLifeSpanHandler::new(self.state.clone());
             let load = OrbitLoadHandler::new(self.inject_js.clone());
-            let mut client = OrbitClient::new(life_span, load);
+            let request = OrbitRequestHandler::new(self.state.clone());
+            let download = OrbitDownloadHandler::new();
+            let mut client = OrbitClient::new(life_span, load, request, download);
             let url = CefString::from(self.start_url.as_str());
             let settings = BrowserSettings::default();
             let mut bv_delegate = OrbitBrowserViewDelegate::new();
@@ -235,7 +400,7 @@ wrap_browser_process_handler! {
                 Some(&mut bv_delegate),
             ) {
                 let mut win_delegate =
-                    OrbitWindowDelegate::new(browser_view, self.backend.clone(), initial_bounds);
+                    OrbitWindowDelegate::new(browser_view, self.state.clone(), initial_bounds);
                 let _ = window_create_top_level(Some(&mut win_delegate));
             }
         }
@@ -248,6 +413,19 @@ wrap_app! {
     }
 
     impl App {
+        fn on_register_custom_schemes(&self, registrar: Option<&mut SchemeRegistrar>) {
+            let Some(reg) = registrar else { return };
+            let flags = SchemeOptions::STANDARD.get_raw()
+                | SchemeOptions::SECURE.get_raw()
+                | SchemeOptions::CORS_ENABLED.get_raw()
+                | SchemeOptions::FETCH_ENABLED.get_raw()
+                | SchemeOptions::CSP_BYPASSING.get_raw();
+            let ipc = CefString::from("lowcord-ipc");
+            reg.add_custom_scheme(Some(&ipc), flags as i32);
+            let media = CefString::from("lowcord-media");
+            reg.add_custom_scheme(Some(&media), flags as i32);
+        }
+
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             Some(self.browser_process.clone())
         }
@@ -322,12 +500,12 @@ fn main() {
     let _ = std::fs::create_dir_all(&data_dir);
     let _ = lowcord_native::media_server::ensure_started();
 
-    let backend = Arc::new(Mutex::new(Backend::new(data_dir.clone())));
+    let state = SharedState::new(data_dir.clone());
     let start_url =
         std::env::var("LOWCORD_TEST_URL").unwrap_or_else(|_| "https://discord.com/app".into());
-    let inject_js = load_injection_bundle();
+    let inject_js = repo_root().and_then(|r| injection::build_bundle(&r));
 
-    let bp = OrbitBrowserProcessHandler::new(backend, start_url, inject_js);
+    let bp = OrbitBrowserProcessHandler::new(state, start_url, inject_js);
     let mut app = OrbitApp::new(bp);
 
     let code = execute_process(Some(args.as_main_args()), Some(&mut app), std::ptr::null_mut());
