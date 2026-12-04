@@ -6,7 +6,7 @@
 //!   `NSUserNotification` delivery (no colliding Objective-C delegate class).
 use image::imageops::FilterType;
 use rayon::prelude::*;
-use sha2::{Digest, Sha256};
+use ring::digest::{digest as sha256_digest, SHA256};
 use std::fs;
 use std::path::Path;
 
@@ -170,10 +170,10 @@ pub fn build_windows_ico(png_bytes: &[u8]) -> Result<Vec<u8>, String> {
 /// Builds and caches `dib-v1-<sha256[..16]>.ico` in `user_data/app-icons/`.
 pub fn write_windows_ico_cached(source_png: &Path, user_data: &Path) -> Result<String, String> {
     let png = fs::read(source_png).map_err(|e| e.to_string())?;
-    let hash = Sha256::digest(&png);
+    let hash = sha256_digest(&SHA256, &png);
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut digest = String::with_capacity(16);
-    for &b in &hash[..8] {
+    for &b in &hash.as_ref()[..8] {
         digest.push(HEX[(b >> 4) as usize] as char);
         digest.push(HEX[(b & 0xf) as usize] as char);
     }

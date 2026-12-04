@@ -4,11 +4,13 @@
 use cef::{rc::*, wrap_resource_handler, wrap_scheme_handler_factory, *};
 use lowcord_native::{
     archive, backend::Backend, extensions_engine::{self, ExtensionPrefs}, gif, http_engine, image,
-    image_ops, iso_scrub, os_native, platform_icons,
+    image_ops, iso_scrub, media_catalog, media_sources_rs, os_native, platform_icons,
+    social_engine,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub struct SharedState {
@@ -16,6 +18,7 @@ pub struct SharedState {
     pub backend: Mutex<Backend>,
     pub prefs: Mutex<ExtensionPrefs>,
     pub gifs: Mutex<(u64, HashMap<u64, gif::Encoder>)>,
+    wake_pending: AtomicBool,
 }
 
 impl SharedState {
@@ -26,7 +29,16 @@ impl SharedState {
             data_dir,
             prefs: Mutex::new(prefs),
             gifs: Mutex::new((0, HashMap::new())),
+            wake_pending: AtomicBool::new(false),
         })
+    }
+
+    pub fn mark_wake_pending(&self) {
+        self.wake_pending.store(true, Ordering::Release);
+    }
+
+    pub fn take_wake_pending(&self) -> bool {
+        self.wake_pending.swap(false, Ordering::AcqRel)
     }
 }
 
@@ -316,6 +328,92 @@ fn dispatch_rpc(state: &SharedState, method: &str, query: &HashMap<String, Strin
         "background" => RpcResponse::ok_json(json!({ "sleep": false, "minutes": 15, "efficiency": true })),
         "traces" => RpcResponse::ok_json(json!({ "clearOnQuit": false, "signOut": false, "cacheBytes": 0 })),
         "privacyPreferences" => RpcResponse::ok_json(json_body()),
+        "resolveSocialLink" => {
+            let v = json_body();
+            let url = v.get("url").and_then(Value::as_str).unwrap_or("");
+            let provider = v.get("provider").and_then(Value::as_str);
+            match social_engine::resolve_social_link(url, provider) {
+                Ok(r) => RpcResponse::ok_json(r),
+                Err(e) => RpcResponse::err(e),
+            }
+        }
+        "socialPost" => {
+            let v = json_body();
+            let url = v.get("url").and_then(Value::as_str).unwrap_or("");
+            match social_engine::fetch_social_post(url) {
+                Ok(r) => RpcResponse::ok_json(r),
+                Err(e) => RpcResponse::err(e),
+            }
+        }
+        "socialVideo" | "socialMedia" => {
+            let v = json_body();
+            let url = v.get("url").and_then(Value::as_str).unwrap_or("");
+            let limit = v.get("limit").and_then(Value::as_u64);
+            let compress = v.get("compress").and_then(Value::as_bool).unwrap_or(true);
+            let cache_dir = state.data_dir.join("social-cache");
+            match social_engine::download_social_media(url, &cache_dir, limit, compress) {
+                Ok(r) => RpcResponse::ok_json(r),
+                Err(e) => RpcResponse::err(e),
+            }
+        }
+        "redgifsSearch" => {
+            let v = json_body();
+            let q = v.get("query").and_then(Value::as_str).unwrap_or("");
+            let page = v.get("page").and_then(Value::as_u64).unwrap_or(1) as u32;
+            let count = v.get("count").and_then(Value::as_u64).unwrap_or(24) as u32;
+            match media_catalog::redgifs_search(q, page, count) {
+                Ok(r) => RpcResponse::ok_json(r),
+                Err(e) => RpcResponse::err(e),
+            }
+        }
+        "redgifsPrepare" => {
+            let v = json_body();
+            let url = v.get("url").and_then(Value::as_str).unwrap_or("");
+            let cache_dir = state.data_dir.join("preview-cache");
+            match media_catalog::prepare_cached_media(url, &cache_dir) {
+                Ok(r) => RpcResponse::ok_json(r),
+                Err(e) => RpcResponse::err(e),
+            }
+        }
+        "redgifsRelease" => {
+            let v = json_body();
+            if let Some(tok) = v.get("token").and_then(Value::as_str) {
+                media_catalog::release_cached_media(tok);
+            }
+            RpcResponse::ok_json(Value::Null)
+        }
+        "reddit" => {
+            let v = json_body();
+            let sub = v.get("subreddit").and_then(Value::as_str).unwrap_or("all");
+            let sort = v.get("sort").and_then(Value::as_str).unwrap_or("hot");
+            let limit = v.get("limit").and_then(Value::as_u64).unwrap_or(25) as u32;
+            let after = v.get("after").and_then(Value::as_str);
+            match media_catalog::reddit_listing(sub, sort, limit, after) {
+                Ok(r) => RpcResponse::ok_json(r),
+                Err(e) => RpcResponse::err(e),
+            }
+        }
+        "mediaSources" => {
+            let v = json_body();
+            let action = v.get("action").and_then(Value::as_str).unwrap_or("scan");
+            match action {
+                "register" => {
+                    let p = v.get("path").and_then(Value::as_str).unwrap_or("");
+                    match media_sources_rs::register_local_media(std::path::Path::new(p)) {
+                        Ok(r) => RpcResponse::ok_json(r),
+                        Err(e) => RpcResponse::err(e),
+                    }
+                }
+                _ => {
+                    let dir = v.get("dir").and_then(Value::as_str).unwrap_or("");
+                    let max = v.get("max").and_then(Value::as_u64).unwrap_or(500) as usize;
+                    match media_sources_rs::scan_directory(std::path::Path::new(dir), max) {
+                        Ok(r) => RpcResponse::ok_json(r),
+                        Err(e) => RpcResponse::err(e),
+                    }
+                }
+            }
+        }
         _ => RpcResponse::err(format!("Unknown RPC method: {method}")),
     }
 }

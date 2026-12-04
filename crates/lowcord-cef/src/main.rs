@@ -18,7 +18,7 @@ use cef::{
 use lowcord_native::{
     archive,
     extensions_engine::{self, RequestDecision},
-    priority,
+    os_events, priority,
 };
 use media_scheme::MediaSchemeHandlerFactory;
 use rpc::{IpcSchemeHandlerFactory, SharedState};
@@ -354,10 +354,33 @@ wrap_window_delegate! {
 
         fn on_window_activation_changed(
             &self,
-            _window: Option<&mut Window>,
+            window: Option<&mut Window>,
             active: ::std::os::raw::c_int,
         ) {
-            let _ = priority::set_background(std::process::id(), active == 0);
+            let is_active = active != 0;
+            let minimized = window.as_ref().map(|w| w.is_minimized() != 0).unwrap_or(false);
+            let _ = priority::set_background(std::process::id(), !is_active);
+            if let Some(browser) = self.browser_view.browser() {
+                if let Some(host) = browser.host() {
+                    host.was_hidden(if minimized { 1 } else { 0 });
+                }
+                if is_active && self.state.take_wake_pending() {
+                    if let Some(frame) = browser.main_frame() {
+                        let js = CefString::from("window.dispatchEvent(new Event('online'));window.Lowcord?.onWake?.();");
+                        let empty = CefString::from("");
+                        frame.execute_java_script(Some(&js), Some(&empty), 0);
+                    }
+                }
+            }
+        }
+
+        fn on_window_bounds_changed(&self, window: Option<&mut Window>, _new_bounds: Option<&Rect>) {
+            let minimized = window.as_ref().map(|w| w.is_minimized() != 0).unwrap_or(false);
+            if let Some(browser) = self.browser_view.browser() {
+                if let Some(host) = browser.host() {
+                    host.was_hidden(if minimized { 1 } else { 0 });
+                }
+            }
         }
     }
 }
@@ -475,7 +498,46 @@ wrap_app! {
     }
 }
 
+#[cfg(feature = "bundle")]
+fn prune_cef_locales(app_path: &std::path::Path) {
+    // Prune unused Chromium .lproj locale folders (keep en.lproj / en_GB.lproj / Base.lproj)
+    // and unused .pak locale files to shrink the app bundle by ~40-60 MB.
+    let res_dir = app_path.join("Contents/Frameworks/Chromium Embedded Framework.framework/Resources");
+    let mut removed = 0usize;
+    if let Ok(entries) = std::fs::read_dir(&res_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".lproj")
+                && name != "en.lproj"
+                && name != "en_GB.lproj"
+                && name != "Base.lproj"
+            {
+                if std::fs::remove_dir_all(entry.path()).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+    }
+    let locales_dir = app_path.join("locales");
+    if let Ok(entries) = std::fs::read_dir(&locales_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".pak") && name != "en-US.pak" && name != "en-GB.pak" {
+                if std::fs::remove_file(entry.path()).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+    }
+    if removed > 0 {
+        println!("[lowcord-cef] Pruned {removed} unused Chromium locale packs");
+    }
+}
+
+#[cfg(feature = "bundle")]
 fn bundle_app() -> Result<(), Box<dyn std::error::Error>> {
+    let release = std::env::args().any(|a| a == "--release")
+        || std::env::var("LOWCORD_CEF_RELEASE").map(|v| v == "1").unwrap_or(false);
     let out_dir = PathBuf::from(
         std::env::var("LOWCORD_CEF_OUT").unwrap_or_else(|_| "target/cef-bundle".into()),
     );
@@ -487,22 +549,60 @@ fn bundle_app() -> Result<(), Box<dyn std::error::Error>> {
             "dev.lowcord.cef",
             "OrbitCord",
             "en",
-            semver::Version::new(0, 1, 44),
+            semver::Version::new(0, 1, 46),
         );
         let app_path = cef::build_util::mac::build_bundle(&out_dir, "lowcord-cef", info)?;
+        if release {
+            println!("[lowcord-cef] Building stripped --release runtime binaries (no build-util)...");
+            let status = std::process::Command::new("cargo")
+                .args(["build", "--release", "--bins"])
+                .status()?;
+            if !status.success() {
+                return Err("cargo build --release --bins failed".into());
+            }
+            let rel_main = PathBuf::from("target/release/lowcord-cef");
+            let rel_helper = PathBuf::from("target/release/lowcord-cef-helper");
+            if rel_main.exists() {
+                let _ = std::fs::copy(&rel_main, app_path.join("Contents/MacOS/lowcord-cef"));
+            }
+            if rel_helper.exists() {
+                let fw = app_path.join("Contents/Frameworks");
+                if let Ok(entries) = std::fs::read_dir(&fw) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        if name.starts_with("lowcord-cef Helper") && name.ends_with(".app") {
+                            let macos_dir = entry.path().join("Contents/MacOS");
+                            if let Ok(bins) = std::fs::read_dir(&macos_dir) {
+                                for b in bins.flatten() {
+                                    let _ = std::fs::copy(&rel_helper, b.path());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        prune_cef_locales(&app_path);
         println!("Bundled macOS CEF app at: {}", app_path.display());
     }
     #[cfg(target_os = "linux")]
     {
-        let app_path = cef::build_util::linux::build_bundle(&out_dir, "lowcord-cef", false)?;
+        let app_path = cef::build_util::linux::build_bundle(&out_dir, "lowcord-cef", release)?;
+        prune_cef_locales(&app_path);
         println!("Bundled Linux CEF app at: {}", app_path.display());
     }
     #[cfg(windows)]
     {
-        let app_path = cef::build_util::win::build_bundle(&out_dir, "lowcord-cef", false)?;
+        let app_path = cef::build_util::win::build_bundle(&out_dir, "lowcord-cef", release)?;
+        prune_cef_locales(&app_path);
         println!("Bundled Windows CEF app at: {}", app_path.display());
     }
     Ok(())
+}
+
+#[cfg(not(feature = "bundle"))]
+fn bundle_app() -> Result<(), Box<dyn std::error::Error>> {
+    Err("Rebuild with `--features bundle` to run --bundle".into())
 }
 
 fn main() {
@@ -533,6 +633,10 @@ fn main() {
     let _ = lowcord_native::media_server::ensure_started();
 
     let state = SharedState::new(data_dir.clone());
+    let wake_state = state.clone();
+    let _os_watcher = os_events::spawn_watcher(move |_ev| {
+        wake_state.mark_wake_pending();
+    });
     let start_url =
         std::env::var("LOWCORD_TEST_URL").unwrap_or_else(|_| "https://discord.com/app".into());
     let root = repo_root();

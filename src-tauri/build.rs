@@ -20,5 +20,20 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=CoreMedia");
         println!("cargo:rustc-link-lib=framework=CoreVideo");
         println!("cargo:rustc-link-lib=objc");
+    } else if target_os == "windows" {
+        println!("cargo:rerun-if-changed=native/win_mf.cpp");
+
+        #[cfg(target_os = "windows")]
+        {
+            cc::Build::new()
+                .cpp(true)
+                .file("native/win_mf.cpp")
+                .compile("lowcord_win_mf");
+        }
+
+        println!("cargo:rustc-link-lib=mfplat");
+        println!("cargo:rustc-link-lib=mfreadwrite");
+        println!("cargo:rustc-link-lib=mfuuid");
+        println!("cargo:rustc-link-lib=ole32");
     }
 }

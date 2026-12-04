@@ -185,6 +185,41 @@ fn try_macos_hardware_compress(
     None
 }
 
+#[cfg(windows)]
+fn try_windows_hardware_compress(
+    input: &Path,
+    output: &Path,
+    limit: u64,
+    seconds: f64,
+) -> Option<String> {
+    let target_bytes = (limit as f64) * 0.88;
+    let total_bps = ((target_bytes * 8.0) / seconds.max(0.5)) as i64;
+    let audio_bps = if total_bps > 450_000 { 96_000 } else { 64_000 };
+    let video_bps = (total_bps - audio_bps).clamp(120_000, 12_000_000) as i32;
+    let _ = fs::remove_file(output);
+    if crate::win_mf::compress_mp4(input, output, video_bps, audio_bps as i32) {
+        let sz = fs::metadata(output).map(|m| m.len()).unwrap_or(0);
+        if sz > 12 && sz < limit {
+            return Some(output.to_string_lossy().into_owned());
+        }
+    }
+    let _ = fs::remove_file(output);
+    None
+}
+
+/// Convenience wrapper used by Rust callers (`social_engine`) to compress
+/// an input video directly to a specific output path under `limit` bytes.
+pub fn compress_video(input: &Path, output: &Path, limit: u64) -> Result<String, String> {
+    let dir = output
+        .parent()
+        .ok_or_else(|| "invalid-output-dir".to_string())?;
+    let produced = compress_video_to_file(input, dir, limit, true, None, false)?;
+    if Path::new(&produced) != output {
+        let _ = fs::rename(&produced, output);
+    }
+    Ok(output.to_string_lossy().into_owned())
+}
+
 /// Compresses a local video file to fit under `limit` bytes. Probes MP4
 /// duration directly in Rust (zero probe spawn), tries native macOS
 /// AVFoundation/VideoToolbox hardware encoding first (zero FFmpeg needed!),
@@ -217,6 +252,19 @@ pub fn compress_video_to_file(
         let prefer_hw = find_ffmpeg().is_err() || secs >= 30.0 || in_size >= 25 * 1024 * 1024;
         if prefer_hw && secs >= 1.0 && secs <= (if general { 21_600.0 } else { 600.0 }) && limit >= 300_000 {
             if let Some(hw_out) = try_macos_hardware_compress(input, &output, limit, secs) {
+                return Ok(hw_out);
+            }
+        }
+    }
+
+    // Native Windows Media Foundation hardware H.264/AAC path:
+    // Used when ffmpeg isn't installed or for longer/larger clips (>=30s or >=25 MiB).
+    #[cfg(windows)]
+    if let Some(secs) = mp4_duration {
+        let in_size = fs::metadata(input).map(|m| m.len()).unwrap_or(0);
+        let prefer_hw = find_ffmpeg().is_err() || secs >= 30.0 || in_size >= 25 * 1024 * 1024;
+        if prefer_hw && secs >= 1.0 && secs <= (if general { 21_600.0 } else { 600.0 }) && limit >= 300_000 {
+            if let Some(hw_out) = try_windows_hardware_compress(input, &output, limit, secs) {
                 return Ok(hw_out);
             }
         }

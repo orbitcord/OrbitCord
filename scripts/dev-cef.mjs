@@ -14,7 +14,8 @@ function run(command, args, opts = {}) {
     });
 }
 
-await run('cargo', ['run', '--bin', 'lowcord-cef', '--', '--bundle'], {
+const releaseFlag = process.argv.includes('--debug') ? [] : ['--release'];
+await run('cargo', ['run', '--features', 'bundle', '--bin', 'lowcord-cef', '--', '--bundle', ...releaseFlag], {
     env: { ...process.env, LOWCORD_CEF_OUT: outDir, LOWCORD_REPO_ROOT: root },
 });
 

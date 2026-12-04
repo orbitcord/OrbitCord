@@ -245,8 +245,15 @@
             count = records.length;
             if (!count) return;
         }
-        // A hidden window may not run rAF. Bound retained mutation records;
-        // null requests a complete reconciliation after a large burst.
+        if (document.hidden) {
+            domRecords = null;
+            if (!hiddenDirty) {
+                hiddenDirty = true;
+                document.addEventListener("visibilitychange", flushHiddenDom, { once: true });
+            }
+            return;
+        }
+        // Bound retained mutation records; null requests a complete reconciliation after a large burst.
         if (domRecords !== null) {
             if (domRecords.length + count > 1000) domRecords = null;
             else if (mutationListeners.size) {
@@ -258,6 +265,16 @@
                 for (let i = 0; i < records.length; i++) domRecords.push(records[i]);
             }
         }
+        domFrame ??= requestAnimationFrame(() => {
+            domFrame = undefined;
+            const records = domRecords; domRecords = [];
+            for (const fn of domListeners) { try { fn(records); } catch (error) { console.error("[Lowcord]", error); } }
+        });
+    }
+    let hiddenDirty = false;
+    function flushHiddenDom() {
+        hiddenDirty = false;
+        if (document.hidden || !domListeners.size) return;
         domFrame ??= requestAnimationFrame(() => {
             domFrame = undefined;
             const records = domRecords; domRecords = [];
@@ -314,5 +331,11 @@
         // Discord's router: opens a path such as /channels/@me/<channel>/<message>.
         get transitionTo() { return cached("transitionTo", filters.byCode("transitionTo -")); },
         get Dispatcher() { return cached("dispatcher", filters.byProps("dispatch", "subscribe", "unsubscribe")); },
+        onWake() {
+            try {
+                const socket = cached("store:GatewayConnectionStore", filters.byStoreName("GatewayConnectionStore"))?.getSocket?.();
+                if (socket && typeof socket.networkStateChange === "function") socket.networkStateChange(15e3, "lowcord-wake", false);
+            } catch {}
+        },
     };
 })();
