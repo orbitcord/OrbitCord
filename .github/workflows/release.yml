@@ -91,6 +91,8 @@ jobs:
         if: matrix.platform == 'macos'
         run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
       - run: pnpm install --frozen-lockfile
+      - name: Verify the Rust native addon loads
+        run: node -e "const addon = require('./.lowcord/native/lowcord-native.node'); if (typeof addon.backendCall !== 'function') throw Error('Missing Rust backend entry point')"
       - name: Verify update checks and release manifest validation
         run: pnpm test:updates
       - name: Verify local privacy processors
