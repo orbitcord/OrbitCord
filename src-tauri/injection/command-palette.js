@@ -65,6 +65,10 @@
         for (const action of extensions.composerActions ?? []) {
             if (enabled(action.id)) list.push({ group: "Actions", label: action.label, detail: "Message bar", suggested: true, run: () => action.run() });
         }
+        if (enabled("massDelete") && window.Lowcord.massDelete) {
+            list.push({ group: "Actions", label: "Nuke all DMs", detail: "Delete your messages and reactions in every DM", run: () => window.Lowcord.massDelete.confirm("nuke") });
+            list.push({ group: "Actions", label: "Nuke selected DMs", detail: "Pick which DMs to nuke or exclude", run: () => window.Lowcord.massDelete.confirm("nukeSelected") });
+        }
         list.push(...window.Lowcord.tabs?.paletteEntries?.() ?? []);
         list.push({ group: "Actions", label: "Mark all as read", detail: "Every unread server", suggested: true, run: () => window.Lowcord.readAll?.markAll() });
         if (enabled("mediaGallery") && window.Lowcord.mediaGallery) list.push({ group: "Actions", label: "Media gallery", detail: "This chat's photos and videos", run: () => window.Lowcord.mediaGallery.toggle() });

@@ -348,3 +348,30 @@ test('signing out keeps oversized uploads native', async ({ page }) => {
     await select(page); await ready(page);
     expect(await page.evaluate(() => calls)).toEqual([]);
 });
+
+test('dropping 10 oversized images compresses and removes metadata from all 10 without dropping any', async ({ page }) => {
+    await page.addScriptTag({ url: '/injection/privacy-core.js' });
+    await page.addScriptTag({ url: '/injection/privacy.js' });
+    await page.evaluate(() => {
+        Lowcord.privacy.set({ metadata: true, coverAsk: false });
+        let sanitized = 0;
+        window.__LOWCORD_NATIVE__.sanitizeImage = async bytes => {
+            sanitized++;
+            await new Promise(resolve => setTimeout(resolve, 10));
+            return { status: 'processed', type: 'image/png', bytes };
+        };
+        window.sanitizedCount = () => sanitized;
+        const big = new Uint8Array(20_000_001);
+        const data = new DataTransfer();
+        for (let i = 1; i <= 10; i++) {
+            data.items.add(new File([big], `photo-${i}.jpg`, { type: 'image/jpeg', lastModified: 1000 + i }));
+        }
+        document.querySelector('#drop').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
+    });
+    await expect.poll(() => page.evaluate(() => prepared.length), { timeout: 10_000 }).toBe(10);
+    expect(await page.evaluate(() => sanitizedCount())).toBe(10);
+    expect(await page.evaluate(() => prepared.map(p => p.file.name))).toEqual(
+        Array.from({ length: 10 }, (_, i) => `photo-${i + 1}.png`),
+    );
+    await expect(page.locator('.lowcord-toast')).toContainText('Metadata removed from 10 images.');
+});

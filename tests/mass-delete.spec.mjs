@@ -82,6 +82,7 @@ test('subsecond rate-limit delays do not become a one-second pause', async ({ pa
 // Hold requests open to prove both memory and network concurrency stay bounded.
 test('lookahead is bounded and Stop settles active requests without draining queued messages', async ({ page }) => {
     await page.evaluate(() => {
+        Object.assign(Lowcord.massDelete.pacing, { lanes: 4, lookahead: 100 });
         deletion.target = { channelId: '500', guildId: '900', guildName: 'Fixture' };
         deletion.scope = 'server';
         deletion.messages = Array.from({ length: 400 }, (_, i) => ({ id: String(10000 - i),
@@ -217,10 +218,10 @@ test('a 1200-message DM overlaps request latency only within reported quota', as
         };
         deletion.start();
     });
-    await page.clock.runFor(45_000);
+    await page.clock.runFor(35_000);
     expect(await page.evaluate(() => deletion.result)).toMatchObject({ deleted: 1200, skipped: 0, failed: false });
     expect(await page.evaluate(() => ({ unique: new Set(deletion.deletes).size, active: deletion.maxActive, rateLimited: deletion.rateLimited })))
-        .toEqual({ unique: 1200, active: 3, rateLimited: 0 });
+        .toEqual({ unique: 1200, active: 5, rateLimited: 0 });
 });
 
 test('DM rounds handle out-of-order quota responses without exceeding the bucket', async ({ page }) => {
@@ -241,13 +242,13 @@ test('DM rounds handle out-of-order quota responses without exceeding the bucket
         };
         deletion.start();
     });
-    await page.clock.runFor(7000);
+    await page.clock.runFor(6500);
     expect(await page.evaluate(() => deletion.result)).toMatchObject({ deleted: 30, failed: false });
     expect(await page.evaluate(() => deletion.rateLimited)).toBe(0);
-    expect(await page.evaluate(() => deletion.maxActive)).toBe(3);
+    expect(await page.evaluate(() => deletion.maxActive)).toBe(4);
 });
 
-test('DM deletion stays sequential when quota headers are missing', async ({ page }) => {
+test('DM deletion ramps up adaptive burst concurrency even when quota headers are missing', async ({ page }) => {
     await pauseFixtureClock(page);
     await page.evaluate(() => {
         deletion.messages = Array.from({ length: 40 }, (_, i) => ({ id: String(1000 - i), channel_id: '500', author: { id: '1' } }));
@@ -259,9 +260,10 @@ test('DM deletion stays sequential when quota headers are missing', async ({ pag
         };
         deletion.start();
     });
-    await page.clock.runFor(4010);
+    // Finishes in ~1.2s with adaptive concurrency instead of 4.0s sequentially.
+    await page.clock.runFor(1500);
     expect(await page.evaluate(() => deletion.result)).toMatchObject({ deleted: 40, failed: false });
-    expect(await page.evaluate(() => deletion.maxActive)).toBe(1);
+    expect(await page.evaluate(() => deletion.maxActive)).toBe(5);
 });
 
 test('Stop waits for the active DM round and does not start another', async ({ page }) => {
@@ -278,17 +280,17 @@ test('Stop waits for the active DM round and does not start another', async ({ p
         deletion.start();
     });
     await page.clock.runFor(101);
-    expect(await page.evaluate(() => deletion.active)).toBe(3);
+    expect(await page.evaluate(() => deletion.active)).toBe(5);
     await page.evaluate(() => Lowcord.massDelete.stop());
     expect(await page.evaluate(() => Lowcord.massDelete.active)).toBe(true);
     await page.clock.runFor(200);
-    expect(await page.evaluate(() => deletion.result)).toMatchObject({ deleted: 4, stopped: true, failed: false });
+    expect(await page.evaluate(() => deletion.result)).toMatchObject({ deleted: 6, stopped: true, failed: false });
     const calls = await page.evaluate(() => deletion.calls.length);
     await page.clock.runFor(3000);
     expect(await page.evaluate(() => deletion.calls.length)).toBe(calls);
 });
 
-test('a throttled DM falls back to sequential deletion after its active round', async ({ page }) => {
+test('a throttled DM cools down on 429 and recovers bucket concurrency afterwards', async ({ page }) => {
     await pauseFixtureClock(page);
     await page.evaluate(() => {
         deletion.messages = Array.from({ length: 40 }, (_, i) => ({ id: String(1000 - i), channel_id: '500', author: { id: '1' } }));
@@ -307,9 +309,9 @@ test('a throttled DM falls back to sequential deletion after its active round', 
         };
         deletion.start();
     });
-    await page.clock.runFor(2500);
+    await page.clock.runFor(1500);
     expect(await page.evaluate(() => deletion.result)).toMatchObject({ deleted: 40, failed: false });
-    expect(await page.evaluate(() => deletion.maxAfterCooldown)).toBe(1);
+    expect(await page.evaluate(() => deletion.maxAfterCooldown)).toBe(5);
     expect(await page.evaluate(() => new Set(deletion.deletes).size)).toBe(40);
 });
 
@@ -812,4 +814,588 @@ test('archived or inaccessible channels skip remaining queued messages without r
     expect(result).toMatchObject({ deleted: 0, skipped: 5, failed: false });
     expect(await page.evaluate(() => deletion.delCalls)).toBe(1);
     await expect(page.locator('.lowcord-purge-bar')).toHaveCount(0);
+});
+
+test('nuke deletes own messages and reactions across every DM and group DM without closing DMs', async ({ page }) => {
+    const outcome = await page.evaluate(async () => {
+        const store = Lowcord.store;
+        Lowcord.store = name => {
+            if (name === 'ChannelStore') return {
+                getSortedPrivateChannels: () => [
+                    { id: 'dm-extra', type: 1, last_message_id: '500' },
+                    { id: 'guild-ch', type: 0, guild_id: '900', last_message_id: '999' },
+                ],
+                getChannel: id => id === 'dm-extra' ? { id: 'dm-extra', type: 1, last_message_id: '500' } : null,
+            };
+            return store(name);
+        };
+        const records = {
+            'dm-1': [
+                // 105 messages to force multi-page pagination
+                { id: '3000', channel_id: 'dm-1', author: { id: '1' }, reactions: [{ me: true, emoji: { name: '🔥' } }] },
+                ...Array.from({ length: 103 }, (_, i) => ({
+                    id: String(2900 - i), channel_id: 'dm-1', author: { id: '2' },
+                    reactions: i === 102 ? [
+                        { me: true, emoji: { name: '👍', id: null } },
+                        { me: true, emoji: { name: 'wave', id: '777' } },
+                        { me: false, me_burst: true, emoji: { name: '⚡', id: null } },
+                    ] : [],
+                })),
+                { id: '100', channel_id: 'dm-1', author: { id: '1' } },
+            ],
+            'dm-group': [
+                { id: '600', channel_id: 'dm-group', author: { id: '1' } },
+                // System call message: cannot be deleted (50021), but own reaction on it should still be removed
+                { id: '550', channel_id: 'dm-group', author: { id: '1' }, type: 3, reactions: [{ me: true, emoji: { name: '❤️' } }] },
+                // Message newer than cutoff must stay untouched
+                { id: '9999999999999999999', channel_id: 'dm-group', author: { id: '1' } },
+            ],
+            'dm-extra': [
+                { id: '500', channel_id: 'dm-extra', author: { id: '1' } },
+            ],
+            'guild-ch': [
+                { id: '999', channel_id: 'guild-ch', author: { id: '1' } },
+            ],
+        };
+        const fetched = [], messageDeletes = [], reactionDeletes = [], channelCloses = [];
+        Object.assign(Lowcord.RestAPI, {
+            async get({ url, query }) {
+                fetched.push(url);
+                if (url === '/users/@me/channels') {
+                    return { body: [
+                        { id: 'dm-1', type: 1, last_message_id: '3000' },
+                        { id: 'dm-group', type: 3, last_message_id: '600' },
+                        { id: 'dm-empty', type: 1, last_message_id: null },
+                    ] };
+                }
+                if (url.endsWith('/messages')) {
+                    const id = url.split('/')[2];
+                    const list = (records[id] ?? []).filter(m => BigInt(m.id) < BigInt(query.before));
+                    return { body: list.slice(0, query.limit ?? 100), headers: { 'x-ratelimit-remaining': '5', 'x-ratelimit-reset-after': '1' } };
+                }
+                return { body: [] };
+            },
+            async del({ url }) {
+                if (/^\/channels\/[^/]+$/.test(url)) channelCloses.push(url);
+                if (url.includes('/reactions/')) {
+                    reactionDeletes.push(url);
+                    return { headers: { 'x-ratelimit-remaining': '5', 'x-ratelimit-reset-after': '0.25' } };
+                }
+                if (url === '/channels/dm-group/messages/550') throw { status: 400, body: { code: 50021 } };
+                messageDeletes.push(url);
+                return { headers: { 'x-ratelimit-remaining': '5', 'x-ratelimit-reset-after': '1' } };
+            },
+        });
+        const result = await Lowcord.massDelete.start(null, 'nuke');
+        return { result, fetched, messageDeletes, reactionDeletes, channelCloses };
+    });
+    expect(outcome.result).toMatchObject({ deleted: 4, skipped: 1, reactionsRemoved: 3, reactionsSkipped: 1, stopped: false, failed: false, incomplete: false });
+    expect(outcome.channelCloses).toEqual([]);
+    expect(outcome.fetched.some(url => url.endsWith('/search'))).toBe(false);
+    expect(outcome.fetched.some(url => url.includes('dm-empty'))).toBe(false);
+    expect(outcome.fetched.some(url => url.includes('guild-ch'))).toBe(false);
+    expect(outcome.messageDeletes.sort()).toEqual([
+        '/channels/dm-1/messages/100',
+        '/channels/dm-1/messages/3000',
+        '/channels/dm-extra/messages/500',
+        '/channels/dm-group/messages/600',
+    ]);
+    // Reaction on deleted own message 3000 was NOT redundantly requested; reaction on undeletable 550 WAS removed.
+    expect(outcome.reactionDeletes.sort()).toEqual([
+        `/channels/dm-1/messages/2798/reactions/${encodeURIComponent('👍')}/@me`,
+        `/channels/dm-1/messages/2798/reactions/${encodeURIComponent('wave:777')}/@me`,
+        `/channels/dm-group/messages/550/reactions/${encodeURIComponent('❤️')}/@me`,
+    ]);
+    await expect(page.locator('.lowcord-purge-bar')).toHaveCount(0);
+    await expect(page.locator('.lowcord-toast')).toContainText('Deleted 4 messages and removed 3 reactions');
+    await expect(page.locator('.lowcord-toast')).toContainText('Finished cleaning all DMs');
+});
+
+test('nuke rotates across ready DMs during per-channel rate-limit cooldowns and runs reactions on their own bucket', async ({ page }) => {
+    await pauseFixtureClock(page);
+    await page.evaluate(() => {
+        const dms = Array.from({ length: 10 }, (_, i) => `dm-${i}`);
+        const buckets = new Map();
+        const getBucket = (key, limit, windowMs) => {
+            const now = performance.now();
+            let b = buckets.get(key);
+            if (!b || now >= b.resetAt) { b = { remaining: limit, resetAt: now + windowMs }; buckets.set(key, b); }
+            return b;
+        };
+        deletion.active = 0; deletion.maxActive = 0; deletion.rateLimited = 0;
+        deletion.reactionFinishedAt = 0; deletion.secondMsgAt = 0;
+        const records = Object.fromEntries(dms.map((id, idx) => [id, [
+            ...Array.from({ length: 10 }, (_, m) => ({ id: String(1000 - m), channel_id: id, author: { id: '1' } })),
+            ...(idx === 0 ? [{ id: '500', channel_id: id, author: { id: '2' }, reactions: [{ me: true, emoji: { name: '✅' } }] }] : []),
+        ]]));
+        Object.assign(Lowcord.RestAPI, {
+            async get({ url, query }) {
+                if (url === '/users/@me/channels') {
+                    return { body: dms.map(id => ({ id, type: 1, last_message_id: '1000' })) };
+                }
+                const id = url.split('/')[2];
+                const list = (records[id] ?? []).filter(m => BigInt(m.id) < BigInt(query.before));
+                return { body: list, headers: { 'x-ratelimit-remaining': '5', 'x-ratelimit-reset-after': '1' } };
+            },
+            async del({ url }) {
+                const isReaction = url.includes('/reactions/');
+                const ch = url.split('/')[2];
+                const b = getBucket(`${isReaction ? 'rx' : 'msg'}:${ch}`, isReaction ? 4 : 5, isReaction ? 1000 : 5000);
+                if (b.remaining <= 0) {
+                    deletion.rateLimited++;
+                    throw { status: 429, body: { retry_after: Math.max(0.05, (b.resetAt - performance.now()) / 1000) } };
+                }
+                const left = --b.remaining, resetAt = b.resetAt;
+                deletion.maxActive = Math.max(deletion.maxActive, ++deletion.active);
+                await new Promise(resolve => setTimeout(resolve, 20));
+                deletion.active--;
+                deletion.deletes.push(url);
+                if (isReaction) deletion.reactionFinishedAt = performance.now();
+                return { headers: { 'x-ratelimit-remaining': String(left), 'x-ratelimit-reset-after': String(Math.max(0, resetAt - performance.now()) / 1000) } };
+            },
+        });
+        deletion.startedAt = performance.now();
+        deletion.done = Lowcord.massDelete.start(null, 'nuke').then(result => {
+            deletion.elapsed = performance.now() - deletion.startedAt;
+            deletion.result = result;
+        });
+    });
+    // 100 deletes across 10 DMs (5/5s each): rotating across ready DMs completes in ~6s, not 50s!
+    await page.clock.runFor(10_000);
+    expect(await page.evaluate(() => deletion.result)).toMatchObject({ deleted: 100, reactionsRemoved: 1, failed: false });
+    expect(await page.evaluate(() => ({ rateLimited: deletion.rateLimited, maxActive: deletion.maxActive })))
+        .toMatchObject({ rateLimited: 0 });
+    expect(await page.evaluate(() => deletion.maxActive)).toBeLessThanOrEqual(32);
+    expect(await page.evaluate(() => deletion.maxActive)).toBeGreaterThan(8);
+    expect(await page.evaluate(() => deletion.elapsed)).toBeLessThan(7000);
+    // Reaction in dm-0 completed immediately (~<500ms), not blocked by dm-0's 5s message cooldown.
+    expect(await page.evaluate(() => deletion.reactionFinishedAt - deletion.startedAt)).toBeLessThan(500);
+});
+
+test('nuke confirmation requires a second step, auto-checks reactions, and works without an open chat', async ({ page }) => {
+    await page.evaluate(() => {
+        const store = Lowcord.store;
+        Lowcord.store = name => ({
+            SelectedChannelStore: { getChannelId: () => '500' },
+            ChannelStore: { getChannel: () => ({ id: '500', recipients: ['2'] }) },
+            UserStore: { getCurrentUser: () => ({ id: '1' }), getUser: () => ({ username: 'Sam' }) },
+        })[name] ?? store(name);
+        deletion.nukeCalls = [];
+        Object.assign(Lowcord.RestAPI, {
+            async get({ url }) {
+                deletion.nukeCalls.push(`GET ${url}`);
+                if (url === '/users/@me/channels') return { body: [{ id: '500', type: 1, last_message_id: '100' }] };
+                return { body: [{ id: '100', channel_id: '500', author: { id: '1' } }] };
+            },
+            async del({ url }) {
+                deletion.nukeCalls.push(`DELETE ${url}`);
+                return { headers: { 'x-ratelimit-remaining': '5', 'x-ratelimit-reset-after': '1' } };
+            },
+        });
+        Lowcord.massDelete.confirm();
+    });
+    const dialog = page.getByRole('dialog', { name: 'Delete your messages?' });
+    await expect(dialog.getByRole('radio', { name: /Sam/ })).toBeChecked();
+    await expect(dialog.getByRole('checkbox', { name: 'Also remove my reactions' })).not.toBeChecked();
+    await expect(dialog.getByRole('button', { name: 'Delete', exact: true })).toBeVisible();
+
+    // Selecting Nuke auto-checks reactions and updates button label
+    await dialog.getByRole('radio', { name: /Nuke all DMs/ }).check();
+    await expect(dialog.getByRole('checkbox', { name: 'Also remove my reactions' })).toBeChecked();
+    await expect(dialog.getByRole('button', { name: 'Nuke', exact: true })).toBeVisible();
+
+    // Switching back restores previous reaction checkbox state
+    await dialog.getByRole('radio', { name: /Sam/ }).check();
+    await expect(dialog.getByRole('checkbox', { name: 'Also remove my reactions' })).not.toBeChecked();
+
+    // Re-select Nuke -> Step 2 confirmation
+    await dialog.getByRole('radio', { name: /Nuke all DMs/ }).check();
+    await dialog.getByRole('button', { name: 'Nuke', exact: true }).click();
+    const nukeDialog = page.getByRole('dialog', { name: 'Nuke all DMs?' });
+    await expect(nukeDialog).toBeVisible();
+    await expect(nukeDialog.getByRole('button', { name: 'Back', exact: true })).toBeFocused();
+    await expect(nukeDialog.getByRole('radiogroup')).toBeHidden();
+    // Going back returns to Step 1
+    await nukeDialog.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(dialog.getByRole('radiogroup')).toBeVisible();
+    // Confirm Nuke
+    await dialog.getByRole('button', { name: 'Nuke', exact: true }).click();
+    await nukeDialog.getByRole('button', { name: 'Nuke all DMs', exact: true }).click();
+    await expect(nukeDialog).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => deletion.nukeCalls)).toEqual([
+        'GET /users/@me/channels',
+        'GET /channels/500/messages',
+        'DELETE /channels/500/messages/100',
+    ]);
+    await expect(page.locator('.lowcord-purge-bar')).toHaveCount(0);
+
+    // Also works when no DM or channel is currently open (e.g. Friends screen)
+    await page.evaluate(() => {
+        const store = Lowcord.store;
+        Lowcord.store = name => name === 'SelectedChannelStore' ? { getChannelId: () => null } : store(name);
+        Lowcord.massDelete.confirm();
+    });
+    const homeDialog = page.getByRole('dialog', { name: 'Delete your messages?' });
+    await expect(homeDialog.getByRole('radio', { name: /Nuke all DMs/ })).toBeChecked();
+    await expect(homeDialog.getByRole('checkbox', { name: 'Also remove my reactions' })).toBeChecked();
+    await homeDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(homeDialog).toHaveCount(0);
+});
+
+test('nuke Stop settles active requests and reports partial 403 DMs cleanly', async ({ page }) => {
+    const partial = await page.evaluate(async () => {
+        Object.assign(Lowcord.RestAPI, {
+            async get({ url }) {
+                if (url === '/users/@me/channels') return { body: [
+                    { id: 'dm-ok', type: 1, last_message_id: '100' },
+                    { id: 'dm-denied', type: 3, last_message_id: '200' },
+                ] };
+                if (url === '/channels/dm-denied/messages') throw { status: 403 };
+                return { body: [{ id: '100', channel_id: 'dm-ok', author: { id: '1' } }] };
+            },
+            async del() { return { headers: { 'x-ratelimit-remaining': '5', 'x-ratelimit-reset-after': '1' } }; },
+        });
+        return Lowcord.massDelete.start(null, 'nuke');
+    });
+    expect(partial).toMatchObject({ deleted: 1, incomplete: true, failed: false });
+    await expect(page.locator('.lowcord-toast')).toContainText('Some DM histories could not be checked');
+
+    // Now verify Stop during an active nuke settles in-flight requests and stops cleanly
+    await page.evaluate(() => {
+        const gate = new Promise(resolve => { deletion.release = resolve; });
+        deletion.delCount = 0;
+        Object.assign(Lowcord.RestAPI, {
+            async get({ url }) {
+                if (url === '/users/@me/channels') return { body: [{ id: 'dm-1', type: 1, last_message_id: '200' }] };
+                return { body: Array.from({ length: 10 }, (_, i) => ({ id: String(200 - i), channel_id: 'dm-1', author: { id: '1' } })) };
+            },
+            async del() {
+                deletion.delCount++;
+                await gate;
+                return { headers: { 'x-ratelimit-remaining': '5', 'x-ratelimit-reset-after': '1' } };
+            },
+        });
+        deletion.done = Lowcord.massDelete.start(null, 'nuke').then(r => { deletion.result = r; });
+    });
+    await expect.poll(() => page.evaluate(() => deletion.delCount)).toBe(1);
+    await page.evaluate(() => Lowcord.massDelete.stop());
+    expect(await page.evaluate(() => Lowcord.massDelete.active)).toBe(true);
+    await page.evaluate(async () => { deletion.release(); await deletion.done; });
+    expect(await page.evaluate(() => deletion.result)).toMatchObject({ deleted: 1, stopped: true, failed: false });
+    expect(await page.evaluate(() => Lowcord.massDelete.active)).toBe(false);
+});
+
+test('nuke lets you exclude or select specific DMs via filter and checkboxes', async ({ page }) => {
+    await page.evaluate(() => {
+        const store = Lowcord.store;
+        Lowcord.store = name => ({
+            SelectedChannelStore: { getChannelId: () => 'dm-alice' },
+            ChannelStore: {
+                getChannel: id => id === 'dm-alice' ? { id: 'dm-alice', type: 1, recipients: ['u-alice'] } : null,
+                getSortedPrivateChannels: () => [],
+            },
+            UserStore: {
+                getCurrentUser: () => ({ id: '1' }),
+                getUser: id => ({ 'u-alice': { id: 'u-alice', username: 'alice', globalName: 'Alice' } })[id],
+            },
+        })[name] ?? store(name);
+        deletion.touched = [];
+        Object.assign(Lowcord.RestAPI, {
+            async get({ url }) {
+                if (url === '/users/@me/channels') {
+                    return { body: [
+                        { id: 'dm-alice', type: 1, last_message_id: '300', recipients: [{ id: 'u-alice', username: 'alice', global_name: 'Alice' }] },
+                        { id: 'dm-bob', type: 1, last_message_id: '200', recipients: [{ id: 'u-bob', username: 'bob', global_name: 'Bob' }] },
+                        { id: 'dm-group', type: 3, last_message_id: '100', name: 'Weekend Crew', recipients: [{ id: 'u-alice' }, { id: 'u-bob' }] },
+                    ] };
+                }
+                const id = url.split('/')[2];
+                return { body: [{ id: '100', channel_id: id, author: { id: '1' } }], headers: { 'x-ratelimit-remaining': '5', 'x-ratelimit-reset-after': '1' } };
+            },
+            async del({ url }) {
+                deletion.touched.push(url);
+                return { headers: { 'x-ratelimit-remaining': '5', 'x-ratelimit-reset-after': '1' } };
+            },
+        });
+        Lowcord.massDelete.confirm();
+    });
+    const dialog = page.getByRole('dialog', { name: 'Delete your messages?' });
+    const nukeAllRadio = dialog.getByRole('radio', { name: /Nuke all DMs/ });
+    const nukeSelectedRadio = dialog.getByRole('radio', { name: /Nuke selected DMs/ });
+    const allBox = await nukeAllRadio.locator('..').boundingBox();
+    const selBox = await nukeSelectedRadio.locator('..').boundingBox();
+    expect(selBox.y).toBeGreaterThan(allBox.y);
+    await nukeSelectedRadio.check();
+    await expect(dialog.getByRole('checkbox', { name: 'Also remove my reactions' })).toBeChecked();
+    await dialog.getByRole('button', { name: 'Select DMs', exact: true }).click();
+    const nukeDialog = page.getByRole('dialog', { name: 'Nuke selected DMs' });
+    await expect(nukeDialog.locator('.lowcord-purge-dm-count')).toHaveText('3 of 3 DMs selected');
+    await expect(nukeDialog.getByRole('button', { name: 'Nuke all DMs', exact: true })).toBeEnabled();
+
+    // Exclude Bob -> 2 of 3 selected
+    await nukeDialog.getByRole('checkbox', { name: /Bob/ }).uncheck();
+    await expect(nukeDialog.locator('.lowcord-purge-dm-count')).toHaveText('2 of 3 DMs selected');
+    await expect(nukeDialog.getByRole('button', { name: 'Nuke 2 DMs', exact: true })).toBeEnabled();
+
+    // Deselect all disables the button; filter and select only Weekend Crew
+    await nukeDialog.getByRole('button', { name: 'Deselect all' }).click();
+    await expect(nukeDialog.getByRole('button', { name: 'Select DMs to nuke', exact: true })).toBeDisabled();
+    await nukeDialog.getByRole('searchbox', { name: 'Filter DMs' }).fill('weekend');
+    await expect(nukeDialog.locator('.lowcord-purge-dm-item')).toHaveCount(1);
+    await nukeDialog.getByRole('checkbox', { name: /Weekend Crew/ }).check();
+    await expect(nukeDialog.getByRole('button', { name: 'Nuke 1 DM', exact: true })).toBeEnabled();
+
+    await nukeDialog.getByRole('button', { name: 'Nuke 1 DM', exact: true }).click();
+    await expect(nukeDialog).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => deletion.touched)).toEqual(['/channels/dm-group/messages/100']);
+    await expect(page.locator('.lowcord-toast')).toContainText('Finished cleaning selected DMs');
+});
+
+test('block-after-nuke blocks 1-on-1 DM users only after their DM finishes, skipping groups, failures, and stopped DMs', async ({ page }) => {
+    const outcome = await page.evaluate(async () => {
+        const events = [];
+        Object.assign(Lowcord.RestAPI, {
+            async get({ url }) {
+                if (url === '/users/@me/channels') {
+                    return { body: [
+                        { id: 'dm-1', type: 1, last_message_id: '500', recipients: [{ id: 'u-1', username: 'sam' }] },
+                        { id: 'dm-group', type: 3, last_message_id: '400', name: 'Group', recipients: [{ id: 'u-1' }, { id: 'u-2' }] },
+                        { id: 'dm-denied', type: 1, last_message_id: '300', recipients: [{ id: 'u-3', username: 'denied' }] },
+                        { id: 'dm-empty', type: 1, last_message_id: null, recipients: [{ id: 'u-4', username: 'empty' }] },
+                    ] };
+                }
+                if (url === '/channels/dm-denied/messages') throw { status: 403 };
+                if (url === '/channels/dm-1/messages') {
+                    return { body: [
+                        { id: '500', channel_id: 'dm-1', author: { id: '1' } },
+                        { id: '490', channel_id: 'dm-1', author: { id: 'u-1' }, reactions: [{ me: true, emoji: { name: '👍' } }] },
+                    ], headers: { 'x-ratelimit-remaining': '5', 'x-ratelimit-reset-after': '1' } };
+                }
+                return { body: [{ id: '400', channel_id: 'dm-group', author: { id: '1' } }], headers: { 'x-ratelimit-remaining': '5', 'x-ratelimit-reset-after': '1' } };
+            },
+            async del({ url }) {
+                events.push(`DEL ${url}`);
+                return { headers: { 'x-ratelimit-remaining': '5', 'x-ratelimit-reset-after': '1' } };
+            },
+            async put({ url, body }) {
+                events.push(`PUT ${url} ${JSON.stringify(body)}`);
+                return { headers: { 'x-ratelimit-remaining': '5', 'x-ratelimit-reset-after': '1' } };
+            },
+        });
+        const result = await Lowcord.massDelete.start(null, 'nuke', { blockAfter: true });
+        return { result, events };
+    });
+    expect(outcome.result).toMatchObject({ deleted: 2, reactionsRemoved: 1, blocked: 2, blockFailed: 0, incomplete: true, failed: false });
+    // u-1 must be blocked ONLY AFTER both message 500 AND reaction on 490 were deleted
+    const msgIdx = outcome.events.indexOf('DEL /channels/dm-1/messages/500');
+    const rxIdx = outcome.events.indexOf(`DEL /channels/dm-1/messages/490/reactions/${encodeURIComponent('👍')}/@me`);
+    const blockU1Idx = outcome.events.indexOf('PUT /users/@me/relationships/u-1 {"type":2}');
+    expect(blockU1Idx).toBeGreaterThan(msgIdx);
+    expect(blockU1Idx).toBeGreaterThan(rxIdx);
+    // Empty DM u-4 was blocked; group DM u-2 and failed DM u-3 were NOT blocked
+    expect(outcome.events).toContain('PUT /users/@me/relationships/u-4 {"type":2}');
+    expect(outcome.events.some(e => e.includes('u-2'))).toBe(false);
+    expect(outcome.events.some(e => e.includes('u-3'))).toBe(false);
+    await expect(page.locator('.lowcord-toast')).toContainText('Blocked 2 users');
+});
+
+test('single DM splits <14d and >=14d messages across dual search cursors and independent age buckets', async ({ page }) => {
+    await pauseFixtureClock(page);
+    await page.evaluate(() => {
+        const EPOCH = 1420070400000n;
+        const snowflake = (msAgo, seq = 0n) => (((BigInt(Date.now() - msAgo) - EPOCH) << 22n) + seq).toString();
+        const recentMsgs = Array.from({ length: 30 }, (_, i) => ({
+            id: snowflake(2 * 86_400_000 + i * 1000, BigInt(i)),
+            channel_id: '500',
+            author: { id: '1' },
+        }));
+        const oldMsgs = Array.from({ length: 30 }, (_, i) => ({
+            id: snowflake(30 * 86_400_000 + i * 1000, BigInt(i)),
+            channel_id: '500',
+            author: { id: '1' },
+        }));
+        deletion.messages = [...recentMsgs, ...oldMsgs];
+        const buckets = new Map();
+        const fourteenDaysAgo = Date.now() - 14 * 86_400_000;
+        const getBucket = key => {
+            const now = performance.now();
+            let b = buckets.get(key);
+            if (!b || now >= b.resetAt) { b = { remaining: 5, resetAt: now + 5000 }; buckets.set(key, b); }
+            return b;
+        };
+        deletion.rateLimited = 0;
+        deletion.del = async url => {
+            const id = url.split('/').pop();
+            const createdMs = Number((BigInt(id) >> 22n) + EPOCH);
+            const tier = createdMs >= fourteenDaysAgo ? 'recent' : 'old';
+            const b = getBucket(tier);
+            if (b.remaining <= 0) {
+                deletion.rateLimited++;
+                throw { status: 429, body: { retry_after: Math.max(0.05, (b.resetAt - performance.now()) / 1000) } };
+            }
+            const left = --b.remaining, resetAt = b.resetAt;
+            await new Promise(resolve => setTimeout(resolve, 20));
+            deletion.deletes.push(url);
+            return { headers: { 'x-ratelimit-remaining': String(left), 'x-ratelimit-reset-after': String(Math.max(0, resetAt - performance.now()) / 1000) } };
+        };
+        deletion.startedAt = performance.now();
+        deletion.done = Lowcord.massDelete.start({ channelId: '500', channelName: 'Fixture' }, 'channel').then(r => {
+            deletion.elapsed = performance.now() - deletion.startedAt;
+            deletion.result = r;
+        });
+    });
+    // 60 messages (30 recent + 30 old) at 5/5s per bucket completes in ~26s (2x parallel), NOT 55s!
+    await page.clock.runFor(30_000);
+    expect(await page.evaluate(() => deletion.result)).toMatchObject({ deleted: 60, failed: false });
+    expect(await page.evaluate(() => deletion.rateLimited)).toBe(0);
+    expect(await page.evaluate(() => deletion.elapsed)).toBeLessThan(28_000);
+});
+
+test('server mode rotates across ready channels without stalling on sleeping 429 buckets', async ({ page }) => {
+    await pauseFixtureClock(page);
+    await page.evaluate(() => {
+        deletion.target = { channelId: '500', guildId: '900', guildName: 'Server' };
+        deletion.scope = 'server';
+        // 20 channels x 10 messages = 200 messages total
+        deletion.messages = Array.from({ length: 200 }, (_, i) => ({
+            id: String(50000 - i),
+            channel_id: String(500 + (i % 20)),
+            author: { id: '1' },
+        }));
+        const buckets = new Map();
+        const getBucket = ch => {
+            const now = performance.now();
+            let b = buckets.get(ch);
+            if (!b || now >= b.resetAt) { b = { remaining: 5, resetAt: now + 5000 }; buckets.set(ch, b); }
+            return b;
+        };
+        deletion.rateLimited = 0;
+        deletion.del = async url => {
+            const ch = url.split('/')[2];
+            const b = getBucket(ch);
+            if (b.remaining <= 0) {
+                deletion.rateLimited++;
+                throw { status: 429, body: { retry_after: Math.max(0.05, (b.resetAt - performance.now()) / 1000) } };
+            }
+            const left = --b.remaining, resetAt = b.resetAt;
+            await new Promise(resolve => setTimeout(resolve, 20));
+            deletion.deletes.push(url);
+            return { headers: { 'x-ratelimit-remaining': String(left), 'x-ratelimit-reset-after': String(Math.max(0, resetAt - performance.now()) / 1000) } };
+        };
+        deletion.startedAt = performance.now();
+        deletion.done = Lowcord.massDelete.start(deletion.target, 'server').then(r => {
+            deletion.elapsed = performance.now() - deletion.startedAt;
+            deletion.result = r;
+        });
+    });
+    // 200 messages across 20 channels (5/5s each) finishes in ~9s (vs ~50s+ with old 4-lane blocking queue)!
+    await page.clock.runFor(12_000);
+    expect(await page.evaluate(() => deletion.result)).toMatchObject({ deleted: 200, failed: false });
+    expect(await page.evaluate(() => deletion.rateLimited)).toBe(0);
+    expect(await page.evaluate(() => deletion.elapsed)).toBeLessThan(10_000);
+});
+
+test('headerless adaptive AIMD learns bucket size and avoids artificial per-message delay spirals', async ({ page }) => {
+    await pauseFixtureClock(page);
+    await page.evaluate(() => {
+        deletion.messages = Array.from({ length: 25 }, (_, i) => ({ id: String(5000 - i), channel_id: '500', author: { id: '1' } }));
+        let remaining = 5, resetAt = performance.now() + 5000;
+        deletion.rateLimited = 0;
+        deletion.del = async url => {
+            const now = performance.now();
+            if (now >= resetAt) { remaining = 5; resetAt = now + 5000; }
+            if (remaining <= 0) {
+                deletion.rateLimited++;
+                throw { status: 429, body: { retry_after: Math.max(0.05, (resetAt - now) / 1000) } };
+            }
+            remaining--;
+            await new Promise(resolve => setTimeout(resolve, 20));
+            deletion.deletes.push(url);
+            // No X-RateLimit-* headers returned, matching real Discord user-token responses.
+            return {};
+        };
+        deletion.startedAt = performance.now();
+        deletion.done = Lowcord.massDelete.start({ channelId: '500', channelName: 'Fixture' }, 'channel').then(r => {
+            deletion.elapsed = performance.now() - deletion.startedAt;
+            deletion.result = r;
+        });
+    });
+    // 25 messages at hard 5/5s ceiling: 5 windows = ~20.2s theoretical minimum. Must finish < 22s!
+    await page.clock.runFor(23_000);
+    expect(await page.evaluate(() => deletion.result)).toMatchObject({ deleted: 25, failed: false });
+    expect(await page.evaluate(() => deletion.elapsed)).toBeLessThan(22_000);
+    expect(await page.evaluate(() => deletion.rateLimited)).toBeLessThanOrEqual(8);
+});
+
+test('nuke with reactions disabled uses search-first to skip non-user messages and old DMs', async ({ page }) => {
+    const outcome = await page.evaluate(async () => {
+        const EPOCH = 1420070400000n;
+        const oldSnowflake = ((BigInt(Date.now() - 10 * 86_400_000) - EPOCH) << 22n).toString();
+        const searchCalls = [], historyCalls = [], deletedUrls = [];
+        Object.assign(Lowcord.RestAPI, {
+            async get({ url }) {
+                if (url === '/users/@me/channels') {
+                    return { body: [
+                        { id: 'dm-old-empty', type: 1, last_message_id: oldSnowflake },
+                        { id: 'dm-old-hits', type: 1, last_message_id: oldSnowflake },
+                    ] };
+                }
+                if (url.endsWith('/search')) {
+                    searchCalls.push(url);
+                    if (url.includes('dm-old-hits') && searchCalls.filter(u => u.includes('dm-old-hits')).length === 1) {
+                        return { body: { total_results: 2, messages: [
+                            [{ id: oldSnowflake, channel_id: 'dm-old-hits', author: { id: '1' } }],
+                        ] } };
+                    }
+                    return { body: { total_results: 0, messages: [] } };
+                }
+                historyCalls.push(url);
+                return { body: [] };
+            },
+            async del({ url }) {
+                deletedUrls.push(url);
+                return { headers: { 'x-ratelimit-remaining': '5', 'x-ratelimit-reset-after': '1' } };
+            },
+        });
+        const result = await Lowcord.massDelete.start(null, 'nuke', { reactions: false });
+        return { result, searchCalls, historyCalls, deletedUrls };
+    });
+    expect(outcome.result).toMatchObject({ deleted: 1, reactionsRemoved: 0, failed: false, incomplete: false });
+    expect(outcome.searchCalls).toContain('/channels/dm-old-empty/messages/search');
+    expect(outcome.searchCalls).toContain('/channels/dm-old-hits/messages/search');
+    // Zero full-history scans were needed because both DMs are older than 24h!
+    expect(outcome.historyCalls).toEqual([]);
+    expect(outcome.deletedUrls.length).toBe(1);
+});
+
+test('global sliding-window rate governor keeps total requests within globalRps per second', async ({ page }) => {
+    await pauseFixtureClock(page);
+    await page.evaluate(() => {
+        Lowcord.massDelete.pacing.globalRps = 20;
+        deletion.target = { channelId: '500', guildId: '900', guildName: 'Server' };
+        deletion.scope = 'server';
+        deletion.messages = Array.from({ length: 60 }, (_, i) => ({
+            id: String(10000 - i),
+            channel_id: String(500 + (i % 10)),
+            author: { id: '1' },
+        }));
+        deletion.timestamps = [];
+        deletion.del = async url => {
+            deletion.timestamps.push(performance.now());
+            deletion.deletes.push(url);
+            return { headers: { 'x-ratelimit-remaining': '100', 'x-ratelimit-reset-after': '0' } };
+        };
+        deletion.start();
+    });
+    await page.clock.runFor(5000);
+    expect(await page.evaluate(() => deletion.result)).toMatchObject({ deleted: 60, failed: false });
+    const maxPerSec = await page.evaluate(() => {
+        let best = 0;
+        for (const t of deletion.timestamps) {
+            const count = deletion.timestamps.filter(x => x >= t && x < t + 1000).length;
+            if (count > best) best = count;
+        }
+        return best;
+    });
+    expect(maxPerSec).toBeLessThanOrEqual(20);
 });

@@ -333,7 +333,9 @@
     }
 
     // ----- Local metadata preparation before native upload staging ------------
-    const replayed = new WeakSet(), prepared = new WeakSet(); let preparing = false, delivering = false, bypassCover = false;
+    const replayed = new WeakSet(), prepared = new WeakSet();
+    const pendingJobs = [];
+    let preparing = false, delivering = false, bypassCover = false;
     const supportedImage = file => /\.(?:jpe?g|png|apng|webp|gif)$/i.test(file.name) || /^image\/(?:jpeg|png|apng|webp|gif)$/.test(file.type);
     // MP4, MOV and HEIF. Anything else, including WebM, uploads unchanged.
     const boxImage = file => /\.(?:heic|heif|avif)$/i.test(file.name) || /^image\/(?:heic|heif|avif)$/.test(file.type);
@@ -347,68 +349,100 @@
     const counted = (amount, name) => `${amount} ${name}${amount === 1 ? '' : 's'}`;
     const transfer = files => { const data = new DataTransfer(); for (const file of files) data.items.add(file); return data; };
     function dispatch(target, event) { replayed.add(event); target.dispatchEvent(event); }
+    const cleanableFile = file => state.metadata && (supportedImage(file) || boxMedia(file));
+
+    async function drainPendingJobs() {
+        try {
+            while (pendingJobs.length) {
+                // Coalesce entries queued in the same synchronous burst (e.g.
+                // multi-file paste replays from video-compression or attach)
+                // into one review queue and one summary toast.
+                const first = pendingJobs.shift();
+                const group = [first];
+                while (pendingJobs.length && pendingJobs[0].channel === first.channel
+                    && pendingJobs[0].editing === first.editing && pendingJobs[0].cover === first.cover) {
+                    group.push(pendingJobs.shift());
+                }
+                const { channel, editing, cover } = first;
+                const unchanged = [];
+                let images = 0, videos = 0;
+                const keep = (output, file) => { output.push(file); unchanged.push(file.name); };
+                try {
+                    const reviewing = cover
+                        ? group.flatMap(item => item.files.filter(file => !prepared.has(file) && cover.supports(file)))
+                        : [];
+                    const deliveries = [];
+                    for (const item of group) {
+                        const output = [];
+                        for (let file of item.files) {
+                            if (prepared.has(file)) { output.push(file); continue; }
+                            if (cover?.supports(file)) {
+                                file = await cover.review(file, { index: reviewing.indexOf(file), total: reviewing.length, queue: reviewing, ...editing && { tool: 'crop' } });
+                                if (!file) continue;
+                            }
+                            if (!cleanableFile(file)) { output.push(file); continue; }
+                            if (boxMedia(file)) {
+                                // Never imply other formats (WebM, documents) were cleaned.
+                                let clean;
+                                try { clean = await cleanBoxMedia(file); }
+                                catch { keep(output, file); continue; }
+                                if (!clean) { output.push(file); continue; }
+                                prepared.add(clean); output.push(clean);
+                                if (boxImage(file)) images++; else videos++;
+                                continue;
+                            }
+                            if (file.size > 64 * 1024 * 1024) { keep(output, file); continue; }
+                            let result;
+                            try { result = await window.__LOWCORD_NATIVE__.sanitizeImage(new Uint8Array(await file.arrayBuffer())); }
+                            catch { result = null; }
+                            if (result?.status !== 'processed' || !(result.bytes instanceof Uint8Array)) { keep(output, file); continue; }
+                            const clean = new File([result.bytes], file.name, { type: result.type, lastModified: 0 });
+                            prepared.add(clean); output.push(clean); images++;
+                        }
+                        if (output.length) deliveries.push({ replay: item.replay, output });
+                    }
+                    if (!deliveries.length) continue;
+                    if (channelId() !== channel) throw new Error('Chat changed. Attach the images again in the intended chat.');
+                    // Kept files are passed on as they are, so this hook lets them through.
+                    for (const { output } of deliveries) for (const file of output) prepared.add(file);
+                    delivering = true;
+                    try {
+                        for (const { replay, output } of deliveries) {
+                            if (replay(output) === false) throw new Error('The message box closed. Attach the images again.');
+                        }
+                    } finally { delivering = false; }
+                    if (images) report.add('images', images);
+                    if (videos) report.add('videos', videos);
+                    if (unchanged.length) {
+                        const names = unchanged.length === 1 ? unchanged[0] : counted(unchanged.length, 'file');
+                        const cleaned = images || videos ? ` Removed it from ${[images && counted(images, 'image'), videos && counted(videos, 'video')].filter(Boolean).join(' and ')}.` : '';
+                        toast(`Metadata not removed from ${names}. Attached as is.${cleaned}`, true);
+                    } else if (images || videos) toast(`Metadata removed from ${[images && counted(images, 'image'), videos && counted(videos, 'video')].filter(Boolean).join(' and ')}.`, false, 1800);
+                } catch (error) {
+                    toast(error.message, true);
+                    // Drop any remaining queued entries for the abandoned channel.
+                    for (let i = pendingJobs.length - 1; i >= 0; i--) {
+                        if (pendingJobs[i].channel === channel) pendingJobs.splice(i, 1);
+                    }
+                }
+            }
+        } finally { preparing = false; }
+    }
+
     function preprocess(event, files, replay, editing = false) {
         // Other hooks (anonymous file names) replay our cleaned files as new File
         // objects while we deliver them; those events must pass straight through.
         // `editing` is a paste made with the Edit photos shortcut.
         const cover = editing || state.coverAsk && !bypassCover ? window.Lowcord.imageCover : null;
         if (delivering || replayed.has(event) || event.defaultPrevented || !state.metadata && !cover || !window.__LOWCORD_NATIVE__?.sanitizeImage) return;
-        const cleanable = file => state.metadata && (supportedImage(file) || boxMedia(file));
-        if (!files.some(file => !prepared.has(file) && (cleanable(file) || cover?.supports(file)))) return;
+        if (!files.some(file => !prepared.has(file) && (cleanableFile(file) || cover?.supports(file)))) return;
         event.preventDefault(); event.stopImmediatePropagation();
-        if (preparing) { toast('Wait for the current images to finish preparing.', true); return true; }
-        preparing = true;
-        const channel = channelId();
-        void (async () => {
-            // A file metadata removal can't handle still uploads, unchanged;
-            // the toast names it so nobody assumes it was cleaned.
-            const output = [], unchanged = [];
-            let images = 0, videos = 0;
-            const keep = file => { output.push(file); unchanged.push(file.name); };
-            try {
-                const reviewing = cover ? files.filter(file => !prepared.has(file) && cover.supports(file)) : [];
-                for (let file of files) {
-                    if (prepared.has(file)) { output.push(file); continue; }
-                    if (cover?.supports(file)) {
-                        file = await cover.review(file, { index: reviewing.indexOf(file), total: reviewing.length, queue: reviewing, ...editing && { tool: 'crop' } });
-                        if (!file) continue;
-                    }
-                    if (!cleanable(file)) { output.push(file); continue; }
-                    if (boxMedia(file)) {
-                        // Never imply other formats (WebM, documents) were cleaned.
-                        let clean;
-                        try { clean = await cleanBoxMedia(file); }
-                        catch { keep(file); continue; }
-                        if (!clean) { output.push(file); continue; }
-                        prepared.add(clean); output.push(clean);
-                        if (boxImage(file)) images++; else videos++;
-                        continue;
-                    }
-                    if (file.size > 64 * 1024 * 1024) { keep(file); continue; }
-                    let result;
-                    try { result = await window.__LOWCORD_NATIVE__.sanitizeImage(new Uint8Array(await file.arrayBuffer())); }
-                    catch { result = null; }
-                    if (result?.status !== 'processed' || !(result.bytes instanceof Uint8Array)) { keep(file); continue; }
-                    const clean = new File([result.bytes], file.name, { type: result.type, lastModified: 0 });
-                    prepared.add(clean); output.push(clean); images++;
-                }
-                if (!output.length) return;
-                if (channelId() !== channel) throw new Error('Chat changed. Attach the images again in the intended chat.');
-                // Kept files are passed on as they are, so this hook lets them through.
-                for (const file of output) prepared.add(file);
-                delivering = true;
-                try { if (replay(output) === false) throw new Error('The message box closed. Attach the images again.'); }
-                finally { delivering = false; }
-                if (images) report.add('images', images);
-                if (videos) report.add('videos', videos);
-                if (unchanged.length) {
-                    const names = unchanged.length === 1 ? unchanged[0] : counted(unchanged.length, 'file');
-                    const cleaned = images || videos ? ` Removed it from ${[images && counted(images, 'image'), videos && counted(videos, 'video')].filter(Boolean).join(' and ')}.` : '';
-                    toast(`Metadata not removed from ${names}. Attached as is.${cleaned}`, true);
-                } else if (images || videos) toast(`Metadata removed from ${[images && counted(images, 'image'), videos && counted(videos, 'video')].filter(Boolean).join(' and ')}.`, false, 1800);
-            } catch (error) { toast(error.message, true); }
-            finally { preparing = false; }
-        })(); return true;
+        pendingJobs.push({ files, replay, editing, cover, channel: channelId() });
+        if (!preparing) {
+            preparing = true;
+            queueMicrotask(() => { void drainPendingJobs(); });
+        }
+        return true;
     }
     // Cover image details hands its result back through the normal paste path,
     // so metadata removal and anonymous names still run. It was already reviewed.

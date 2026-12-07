@@ -1038,8 +1038,8 @@ test("mass delete removes every own message in a DM, past rate limits and indexi
     await fakeMessages(page, { guild: false });
     await runAction(page, "Delete my messages");
     const dialog = page.getByRole("dialog", { name: "Delete your messages?" });
-    await expect(dialog).toContainText("Delete your messages in Sam");
-    await expect(dialog.getByRole("radiogroup")).toHaveCount(0);
+    await expect(dialog.getByRole("radio", { name: /Sam/ })).toBeChecked();
+    await expect(dialog.getByRole("radio", { name: /Nuke all DMs/ })).not.toBeChecked();
     await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
     await dialog.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(dialog).toBeHidden();

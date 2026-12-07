@@ -19,7 +19,7 @@
         { id: "pictureInPicture", title: "Picture-in-picture", description: "Hover a chat video and use the pop-out button, or press Alt+P, to watch in a floating window." },
         { id: "downloadVideos", title: "Download linked videos", description: "Right-click a linked or embedded video to save its media file." },
         { id: "copyMediaLink", title: "Copy media link", description: "Right-click a photo or video to copy its link." },
-        { id: "massDelete", title: "Bulk delete", description: "Delete your messages from a DM, channel or server. Optionally remove your reactions too." },
+        { id: "massDelete", title: "Bulk delete", description: "Delete your messages from a DM, channel, server, or nuke all DMs. Optionally remove your reactions too." },
         { id: "dmQuickReply", title: "DM quick reply", description: "Hover over a DM to read and reply without switching chats." },
         { id: "quickReply", title: "Quick reply", description: "In an empty message box, press Shift with the up or down arrow to choose a message to reply to. Replaces the edit shortcut." },
         { id: "clickReply", title: "Click to reply", description: "Click a message to reply. Requires chat bubbles." },
