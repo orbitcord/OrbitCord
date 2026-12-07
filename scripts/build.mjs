@@ -82,7 +82,7 @@ export async function buildPreload({ sourceRoot = root, output = join(sourceRoot
     const [videoCompression, rawVideoCompressionCSS] = await Promise.all(['video-compression.js', 'video-compression.css'].map(read));
     const [mediaSources, rawMediaSourcesCSS] = await Promise.all(['media-sources.js', 'media-sources.css'].map(read));
     const imageDrop = await read('image-drop.js');
-    const extraScripts = await Promise.all(['split-messages.js', 'read-all.js', 'call-timer.js', 'online-friends.js', 'translate.js', 'spellcheck.js', 'quick-reactions.js', 'command-palette.js', 'tabs.js', 'embed-images.js', 'zip-preview.js', 'gif-captioner.js', 'tenor.js'].map(read));
+    const extraScripts = await Promise.all(['split-messages.js', 'read-all.js', 'call-timer.js', 'online-friends.js', 'translate.js', 'spellcheck.js', 'quick-reactions.js', 'command-palette.js', 'tabs.js', 'embed-images.js', 'zip-preview.js', 'gif-captioner.js', 'tenor.js', 'copy-all-images.js'].map(read));
     const [rawUiExtrasCSS, rawMediaExtrasCSS, rawGifCaptionerCSS] = await Promise.all(['ui-extras.css', 'media-extras.css', 'gif-captioner.css'].map(read));
     const [privacyCore, privacyMedia, privacy, rawPrivacyCSS, imageCover] = await Promise.all(['privacy-core.js', 'privacy-media.js', 'privacy.js', 'privacy.css', 'image-cover.js'].map(read));
     const [themesCSS, appearanceCSS, uiCSS, privacyCSS, videoCompressionCSS, redgifsCSS, redditCSS, mediaSourcesCSS, pictureInPictureCSS, gifCaptionerCSS, mediaExtrasCSS] = await Promise.all([
@@ -207,7 +207,7 @@ if (process.isMainFrame && location.protocol !== 'data:') {
             if (document.head || document.documentElement) mount();
             else document.addEventListener('DOMContentLoaded', mount, { once: true });
         };
-        ${themes}\nsetupLowcordThemes();\n${socialLinks}\n${musicLinks}\n${privacyCore}\n${privacyMedia}\n${privacy}\n${videoCompression}\n${extensions}\n${chatCapture}\n${imageCover}\n${massDelete}\n${mediaGallery}\n${dmQuickReply}\n${background}\n${gif}\n${musicEmbeds}\n${socialEmbeds}\n${appearance}\n
+        ${themes}\nsetupLowcordThemes();\n${socialLinks}\n${musicLinks}\n${videoCompression}\n${privacyCore}\n${privacyMedia}\n${privacy}\n${extensions}\n${chatCapture}\n${imageCover}\n${massDelete}\n${mediaGallery}\n${dmQuickReply}\n${background}\n${gif}\n${musicEmbeds}\n${socialEmbeds}\n${appearance}\n
         setupLowcordChatAppearance();
         ${redgifs}
         ${reddit}

@@ -100,17 +100,59 @@
         if (error.code === 'encode-timeout') return 'Media compression took too long. Your original files are unchanged.';
         return 'Could not compress this media. Your original files are unchanged. Try again or choose another file.';
     }
-    function intercept(event, files, replay) {
-        if (ignored.has(event) || event.defaultPrevented || !extensions()?.enabled('compressVideos') || !window.__LOWCORD_NATIVE__?.videoCompression) return;
-        const id = channelId(), limit = targetLimit(id);
-        if (!id || !limit || !files.some(file => mediaKind(file) && file.size >= limit)) return;
-        event.preventDefault(); event.stopImmediatePropagation();
-        if (active) { active.status.update('Media is still being prepared…', 'Wait or cancel before attaching more files.'); return true; }
-        if (files.some(file => mediaKind(file) && file.size > maximumSource)) {
-            extensions().toast('Reduce files larger than 2 GB before attaching them. Your original files are unchanged.', true);
-            replay(files); return true;
+    async function runBatch(batch) {
+        batch.started = true;
+        const { channel: id, limit, entries } = batch;
+        const replayAll = list => {
+            let attached = true;
+            for (const item of list) {
+                if (item.replay(item.output) === false) attached = false;
+            }
+            return attached;
+        };
+        try {
+            check(batch);
+            if (entries.some(entry => entry.files.some(file => mediaKind(file) && file.size > maximumSource))) {
+                extensions().toast('Reduce files larger than 2 GB before attaching them. Your original files are unchanged.', true);
+                replayAll(entries.map(entry => ({ replay: entry.replay, output: entry.files })));
+                return;
+            }
+            const count = entries.reduce((sum, entry) => sum + entry.files.filter(file => mediaKind(file) && file.size >= limit).length, 0);
+            let index = 0;
+            const deliveries = [];
+            for (const entry of entries) {
+                const output = [];
+                for (const file of entry.files) output.push(mediaKind(file) && file.size >= limit ? await compress(file, batch, ++index, count) : file);
+                deliveries.push({ replay: entry.replay, output });
+            }
+            check(batch);
+            if (!replayAll(deliveries)) {
+                extensions().toast('The message box closed. Attach the files again.', true);
+                return;
+            }
+            extensions().toast('Media compressed and attached. Review it, then press Send.');
+        } catch (error) {
+            if (!batch.cancelled && channelId() === id && extensions()?.enabled('compressVideos')) {
+                const attached = replayAll(entries.map(entry => ({ replay: entry.replay, output: entry.files })));
+                extensions().toast(!attached ? 'The message box closed. Attach the files again.' : errorMessage(error), true);
+            }
+        } finally {
+            batch.status.end(); batch.unsubscribe?.();
+            if (active === batch) active = null;
         }
-        const batch = { channel: id, limit, cancelled: false };
+    }
+    function intercept(event, files, replay) {
+        if (ignored.has(event) || event.defaultPrevented || !files.length || !extensions()?.enabled('compressVideos') || !window.__LOWCORD_NATIVE__?.videoCompression) return;
+        const id = channelId(), limit = targetLimit(id);
+        if (!id || !limit) return;
+        // Coalesce entries dispatched in the same synchronous burst (e.g.
+        // multi-file paste replays from privacy.js or attach) into one batch.
+        const coalescing = active && !active.started && !active.cancelled && active.channel === id;
+        if (!coalescing && !files.some(file => mediaKind(file) && file.size >= limit)) return;
+        event.preventDefault(); event.stopImmediatePropagation();
+        if (coalescing) { active.entries.push({ files, replay }); return true; }
+        if (active) { active.status.update('Media is still being prepared…', 'Wait or cancel before attaching more files.'); return true; }
+        const batch = { channel: id, limit, cancelled: false, started: false, entries: [{ files, replay }] };
         active = batch;
         batch.status = status(batch);
         const store = window.Lowcord.store('SelectedChannelStore');
@@ -119,27 +161,7 @@
             store.addChangeListener(changed);
             batch.unsubscribe = () => store.removeChangeListener?.(changed);
         }
-        void (async () => {
-            try {
-                const output = [], count = files.filter(file => mediaKind(file) && file.size >= limit).length;
-                let index = 0;
-                for (const file of files) output.push(mediaKind(file) && file.size >= limit ? await compress(file, batch, ++index, count) : file);
-                check(batch);
-                if (replay(output) === false) {
-                    extensions().toast('The message box closed. Attach the files again.', true);
-                    return;
-                }
-                extensions().toast('Media compressed and attached. Review it, then press Send.');
-            } catch (error) {
-                if (!batch.cancelled && channelId() === id && extensions()?.enabled('compressVideos')) {
-                    const attached = replay(files);
-                    extensions().toast(attached === false ? 'The message box closed. Attach the files again.' : errorMessage(error), true);
-                }
-            } finally {
-                batch.status.end(); batch.unsubscribe?.();
-                if (active === batch) active = null;
-            }
-        })();
+        queueMicrotask(() => { void runBatch(batch); });
         return true;
     }
     const transfer = files => {

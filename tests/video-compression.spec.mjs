@@ -375,3 +375,78 @@ test('dropping 10 oversized images compresses and removes metadata from all 10 w
     );
     await expect(page.locator('.lowcord-toast')).toContainText('Metadata removed from 10 images.');
 });
+
+test('synchronous multi-file paste burst coalesces and compresses all oversized images in order', async ({ page }) => {
+    await page.evaluate(() => {
+        const editor = document.querySelector('textarea');
+        const big = new Uint8Array(20_000_001);
+        const files = [
+            new File([big], 'first.jpg', { type: 'image/jpeg', lastModified: 1001 }),
+            new File(['small'], 'middle.png', { type: 'image/png', lastModified: 1002 }),
+            new File([big], 'second.jpg', { type: 'image/jpeg', lastModified: 1003 }),
+            new File([big], 'third.jpg', { type: 'image/jpeg', lastModified: 1004 }),
+        ];
+        for (const file of files) {
+            const data = new DataTransfer();
+            data.items.add(file);
+            editor.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, composed: true, clipboardData: data }));
+        }
+    });
+    await ready(page, 4);
+    expect(await page.evaluate(() => calls.filter(c => c.action === 'begin').length)).toBe(3);
+    expect(await page.evaluate(() => prepared.map(p => p.file.name))).toEqual(['first.png', 'middle.png', 'second.png', 'third.png']);
+});
+
+test('dropping multiple oversized images compresses all of them even if privacy.js is loaded before video-compression.js', async ({ page }) => {
+    await page.goto('/uploads');
+    await page.addScriptTag({ url: '/injection/discord.js' });
+    await page.addStyleTag({ url: '/injection/lowcord-ui.css' });
+    await page.addStyleTag({ url: '/injection/video-compression.css' });
+    await page.evaluate(async () => {
+        window.Lowcord.storage = localStorage;
+        const wrap = document.createElement('form');
+        wrap.className = 'channelTextArea_test';
+        document.body.append(wrap);
+        for (const id of ['files', 'drop']) wrap.append(document.querySelector(`#${id}`));
+        const editor = document.createElement('textarea'); editor.setAttribute('aria-label', 'Message'); wrap.append(editor);
+        window.fixtureChannel = { id: 'dm', type: 1 };
+        window.fixtureUser = { id: 'self', premiumType: 0 };
+        window.Lowcord.store = name => ({
+            SelectedChannelStore: { getChannelId: () => window.fixtureChannel.id, addChangeListener: () => {}, removeChangeListener: () => {} },
+            UserStore: { getCurrentUser: () => window.fixtureUser },
+            ChannelStore: { getChannel: id => window.fixtureChannel.id === id ? window.fixtureChannel : null },
+        })[name];
+        window.calls = []; window.jobs = new Map();
+        const image = new Uint8Array(await (await fetch('/media/sample.png')).arrayBuffer());
+        window.__LOWCORD_NATIVE__ = {
+            sanitizeImage: async bytes => ({ status: 'processed', type: 'image/jpeg', bytes }),
+            videoCompression: async (action, ...args) => {
+                window.calls.push({ action, options: action === 'begin' ? args[0] : undefined });
+                if (action === 'begin') { const id = `job-${window.calls.length}`; window.jobs.set(id, { ...args[0], written: 0 }); return { id }; }
+                const job = window.jobs.get(args[0]);
+                if (action === 'cancel') { job.cancelled = true; return; }
+                if (action === 'append') { job.written += args[1].length; return; }
+                if (action === 'finish') { job.output = image; return { size: image.length, type: 'image/png', extension: 'png' }; }
+                if (action === 'read') return job.output.slice(args[1], args[1] + 1024 * 1024);
+            },
+        };
+        editor.addEventListener('paste', event => { if (event.clipboardData.files.length) window.fixtureAdd([event.clipboardData.files[0]]); });
+    });
+    await page.addScriptTag({ url: '/social-links.js' });
+    await page.addScriptTag({ url: '/music-links.js' });
+    await page.addScriptTag({ url: '/injection/privacy-core.js' });
+    await page.addScriptTag({ url: '/injection/privacy.js' });
+    await page.addScriptTag({ url: '/injection/video-compression.js' });
+    await page.addScriptTag({ url: '/injection/extensions.js' });
+    await page.evaluate(() => {
+        Lowcord.extensions.set('anonymiseFileNames', false);
+        Lowcord.privacy.set({ metadata: true, coverAsk: false });
+        const big = new Uint8Array(20_000_001);
+        const data = new DataTransfer();
+        for (let i = 1; i <= 4; i++) data.items.add(new File([big], `img-${i}.jpg`, { type: 'image/jpeg', lastModified: 2000 + i }));
+        document.querySelector('#drop').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
+    });
+    await expect.poll(() => page.evaluate(() => prepared.length), { timeout: 10_000 }).toBe(4);
+    expect(await page.evaluate(() => calls.filter(c => c.action === 'begin').length)).toBe(4);
+    expect(await page.evaluate(() => prepared.map(p => p.file.name))).toEqual(['img-1.png', 'img-2.png', 'img-3.png', 'img-4.png']);
+});

@@ -348,6 +348,7 @@ function setupLowcordSettings() {
         pictureInPicture: ["Media", "Hover over a chat video and use its pop-out button, or press Alt+P, to keep watching in a floating window."],
         downloadVideos: ["Media", "Right-click a linked or embedded video and choose Download video to save it.", "Some video links do not support downloads."],
         copyMediaLink: ["Media", "Right-click a photo or video and choose Copy Media Link to copy its URL."],
+        copyAllImages: ["Media", "Right-click a message with multiple images and choose Copy All Images, then paste in any chat to attach and send them all at once."],
         massDelete: ["Messaging", "Click the trash button beside the message box. Choose a DM, channel, server, or Nuke all DMs to delete all of your messages and standard emoji reactions across every DM without closing them.", "Check where you are deleting messages before you start. You cannot restore them."],
         dmQuickReply: ["Messaging", "Hover over a DM in the sidebar to read and reply without leaving your current chat."],
         quickReply: ["Messaging", "In an empty message box, press Shift with the up or down arrow to select a message to reply to. Press Escape to cancel.", "This replaces the up-arrow shortcut for editing your last message."],
