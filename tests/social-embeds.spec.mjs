@@ -979,6 +979,7 @@ test.describe('Videos as files', () => {
         socialVideo: () => Promise.reject(new Error('must not download a video')),
         socialMedia: async (url, limit, compress, pick) => {
             window.mediaPick = pick;
+            (window.mediaPicks ??= []).push(pick);
             return { files: pick.map(index => ({ name: `x-1-${index + 1}.jpg`, type: 'image/jpeg', data: new Uint8Array(4) })) };
         },
     }; });
@@ -1022,6 +1023,25 @@ test.describe('Videos as files', () => {
         await expect.poll(() => lastMessage(page)).toMatchObject({ content: '' });
         expect((await lastMessage(page)).attachments).toHaveLength(10);
         expect(await page.evaluate(() => window.sends)).toBe(1);
+    });
+
+    test('Send all sends the first 10 with the message, then the rest as a message of its own', async ({ page }) => {
+        await page.evaluate(() => Lowcord.extensions.set('socialPhotoUpload', true));
+        await installBigPost(page);
+        // Like Discord, a send clears the draft.
+        await page.evaluate(() => document.getElementById('composer').addEventListener('keydown', event => {
+            if (event.key === 'Enter') { attached = []; event.currentTarget.textContent = ''; }
+        }));
+        await page.evaluate(tweet => { document.getElementById('composer').textContent = 'look '; pasteText(tweet); }, tweet);
+        const picker = page.getByRole('dialog', { name: 'Choose up to 10 to send' });
+        await picker.getByRole('button', { name: 'Send all in 2 messages' }).click();
+        await expect(picker).toHaveCount(0);
+        await expect.poll(() => page.evaluate(() => window.sends)).toBe(2);
+        expect(await page.evaluate(() => window.mediaPicks)).toEqual([[10, 11], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]]);
+        const bodies = await page.evaluate(async () => (await (await fetch('/__received')).json())
+            .filter(entry => entry.path === `/api/v9/channels/${channel}/messages`).map(entry => JSON.parse(entry.body)));
+        expect(bodies.map(body => [body.content, body.attachments.length])).toEqual([['look', 10], ['', 2]]);
+        await expect(page.locator('.lowcord-toast-success')).toContainText('X post sent in 2 messages');
     });
 
     test('the photos toggle and a cancelled picker keep the link', async ({ page }) => {

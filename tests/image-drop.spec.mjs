@@ -8,17 +8,21 @@ test.beforeEach(async ({ page }) => {
         const wrap = document.createElement('div'); wrap.className = 'channelTextArea_test'; document.body.append(wrap);
         wrap.append(document.querySelector('#drop'));
         const editor = document.createElement('textarea'); editor.setAttribute('aria-label', 'Message'); editor.value = 'Keep this draft'; wrap.append(editor);
-        editor.addEventListener('paste', event => { if (event.clipboardData.files.length) fixtureAdd([event.clipboardData.files[0]]); });
+        editor.addEventListener('paste', event => {
+            if (event.clipboardData.files.length) fixtureAdd([event.clipboardData.files[0]]);
+            else window.pastedText = event.clipboardData.getData('text/plain');
+        });
         window.channel = 'original'; const listeners = new Set();
         window.switchChat = value => { window.channel = value; for (const fn of listeners) fn(); };
         Lowcord.store = name => name === 'SelectedChannelStore' ? {
             getChannelId: () => window.channel, addChangeListener: fn => listeners.add(fn), removeChangeListener: fn => listeners.delete(fn),
         } : null;
         window.calls = []; window.toasts = []; window.hold = false;
-        window.__LOWCORD_NATIVE__ = { downloadDroppedImage: async url => {
-            calls.push(url);
+        window.__LOWCORD_NATIVE__ = { downloadDroppedImage: async (url, kind) => {
+            calls.push(kind ? `${kind}:${url}` : url);
             if (window.hold) await new Promise(resolve => { window.releaseImage = resolve; });
             if (window.downloadError) return { error: window.downloadError };
+            if (window.failUrl && url.includes(window.failUrl)) return { error: 'download-failed' };
             const response = await fetch('/media/sample.png');
             return { name: 'browser-image.png', type: 'image/png', data: new Uint8Array(await response.arrayBuffer()) };
         } };
@@ -157,4 +161,70 @@ test('replacing the composer during download does not deliver a file to an obsol
     await page.evaluate(() => { const editor = document.querySelector('textarea'); editor.replaceWith(editor.cloneNode()); releaseImage(); });
     await done(page, 0);
     await expect(page.locator('.lowcord-toast').last()).toContainText('message box closed');
+});
+
+async function paste(page, text, html = '') {
+    return page.evaluate(({ text, html }) => {
+        const data = new DataTransfer();
+        data.setData('text/plain', text);
+        if (html) data.setData('text/html', html);
+        const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data });
+        document.querySelector('textarea').dispatchEvent(event);
+        return event.defaultPrevented;
+    }, { text, html });
+}
+test('pasted file links attach the file; other links and text paste normally', async ({ page }) => {
+    expect(await paste(page, ' https://example.com/site/index.html ')).toBe(true);
+    await done(page);
+    expect(await paste(page, 'https://github.com/me/repo/blob/main/demo.html')).toBe(true);
+    await done(page, 2);
+    expect(await page.evaluate(() => calls)).toEqual(['file:https://example.com/site/index.html',
+        'file:https://raw.githubusercontent.com/me/repo/main/demo.html']);
+    for (const text of ['https://example.com/page', 'see https://example.com/a.png', 'https://example.com/a.zip',
+        'https://example.com/a.png\nhttps://example.com/page'])
+        expect(await paste(page, text)).toBe(false);
+    await page.evaluate(() => Lowcord.extensions.set('pasteLinksAsFiles', false));
+    expect(await paste(page, 'https://example.com/a.png')).toBe(false);
+    expect(await page.evaluate(() => calls.length)).toBe(2);
+});
+test('a pasted file link that fails to download pastes as the link', async ({ page }) => {
+    await page.evaluate(() => { window.downloadError = 'not-image'; });
+    expect(await paste(page, 'https://example.com/photo.png')).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.pastedText)).toBe('https://example.com/photo.png');
+    await expect(page.locator('#drafts article')).toHaveCount(0);
+});
+test('several pasted image links, with query strings, attach as separate files in order', async ({ page }) => {
+    const links = ['https://img.example/panda/a.jpg?s=one', 'https://img.example/panda/b.jpg?s=two', 'https://img.example/panda/c.jpg?s=three'];
+    expect(await paste(page, links.join('\n'))).toBe(true);
+    await done(page, 3);
+    expect(await page.evaluate(() => calls)).toEqual(links.map(link => `file:${link}`));
+    expect(await page.evaluate(() => window.pastedText)).toBeUndefined();
+});
+test('links that fail to download paste as text while the rest attach', async ({ page }) => {
+    await page.evaluate(() => { window.failUrl = 'b.jpg'; });
+    expect(await paste(page, 'https://img.example/a.jpg https://img.example/b.jpg https://img.example/c.jpg')).toBe(true);
+    await done(page, 2);
+    await expect.poll(() => page.evaluate(() => window.pastedText)).toBe('https://img.example/b.jpg');
+});
+test('copied page HTML with only images attaches them; HTML with text does not', async ({ page }) => {
+    expect(await paste(page, '', '<base href="https://site.example/gallery/"><img src="one"><img src="https://cdn.example/two">')).toBe(true);
+    await done(page, 2);
+    expect(await page.evaluate(() => calls)).toEqual(['file:https://site.example/gallery/one', 'file:https://cdn.example/two']);
+    expect(await paste(page, 'A caption', '<p>A caption</p><img src="https://cdn.example/three">')).toBe(false);
+});
+test('images embedded in copied HTML attach without downloading their expired links', async ({ page }) => {
+    const png = (await page.evaluate(async () => {
+        const bytes = new Uint8Array(await (await fetch('/media/sample.png')).arrayBuffer());
+        return btoa(String.fromCharCode(...bytes));
+    }));
+    const links = ['https://img.example/panda/a.jpg?s=one', 'https://img.example/panda/b.jpg?s=two'];
+    const html = `<meta charset='utf-8'><html><body><img src="data:image/png;base64,${png}">\n<img src="data:image/png;base64,${png}"></body></html>`;
+    await page.evaluate(() => { window.downloadError = 'download-failed'; window.names = [];
+        document.querySelector('textarea').addEventListener('paste', event => {
+            if (event.clipboardData.files.length) names.push(event.clipboardData.files[0].name); }); });
+    expect(await paste(page, links.join('\n'), html)).toBe(true);
+    await done(page, 2);
+    expect(await page.evaluate(() => calls)).toEqual([]);
+    expect(await page.evaluate(() => names)).toEqual(['a.png', 'b.png']);
+    expect(await page.evaluate(() => window.pastedText)).toBeUndefined();
 });

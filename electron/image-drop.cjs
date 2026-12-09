@@ -6,6 +6,14 @@ const types = { 'image/png': 'png', 'image/apng': 'apng', 'image/jpeg': 'jpg',
     'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif', 'image/bmp': 'bmp',
     'image/svg+xml': 'svg', 'image/x-icon': 'ico', 'image/vnd.microsoft.icon': 'ico',
     'image/tiff': 'tiff', 'image/heic': 'heic', 'image/heif': 'heif' };
+// Pasted file links also bring HTML pages, videos, audio and PDFs. A page is
+// taken only when the link itself names an HTML file, so an error or login
+// page served in place of an image is never attached.
+const fileTypes = { ...types, 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov',
+    'audio/mpeg': 'mp3', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/mp4': 'm4a',
+    'audio/flac': 'flac', 'application/pdf': 'pdf' };
+const htmlTypes = { 'text/html': 'html', 'application/xhtml+xml': 'xhtml' };
+const htmlPath = /\.x?html?$/i;
 const failure = code => Object.assign(new Error(code), { code });
 
 function imageUrl(value) {
@@ -15,18 +23,23 @@ function imageUrl(value) {
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw failure('invalid-url');
     return url;
 }
-function filename(url, type) {
+function filename(url, type, accepted = types) {
     let name;
     try { name = decodeURIComponent(url.pathname.split('/').pop()); } catch {}
-    name = (name || 'image').replace(/[\x00-\x1f\x7f/\\:*?"<>|]/g, '_').replace(/^\.+/, '').slice(0, 180) || 'image';
-    const extension = types[type];
-    if (!name.toLowerCase().endsWith(`.${extension}`) && !(type === 'image/jpeg' && /\.jpe?g$/i.test(name)))
+    const fallback = accepted === types ? 'image' : 'file';
+    name = (name || fallback).replace(/[\x00-\x1f\x7f/\\:*?"<>|]/g, '_').replace(/^\.+/, '').slice(0, 180) || fallback;
+    const extension = accepted[type];
+    if (!name.toLowerCase().endsWith(`.${extension}`) && !(type === 'image/jpeg' && /\.jpe?g$/i.test(name))
+        && !(extension === 'html' && /\.html?$/i.test(name)))
         name = name.replace(/\.[a-z0-9]{1,5}$/i, '') + `.${extension}`;
     return name;
 }
-async function downloadImage(value, { fetchPage = fetch } = {}) {
+// With kind 'file', a pasted link: images plus the types in fileTypes.
+async function downloadImage(value, { fetchPage = fetch, kind } = {}) {
     let url = imageUrl(value);
-    const addon = fetchPage === fetch ? loadAddon() : null;
+    const linked = kind === 'file';
+    const accepted = linked ? { ...fileTypes, ...(htmlPath.test(url.pathname) ? htmlTypes : {}) } : types;
+    const addon = fetchPage === fetch && !linked ? loadAddon() : null;
     if (addon && typeof addon.downloadDroppedImage === 'function') {
         try {
             const res = await addon.downloadDroppedImage(url.href);
@@ -46,15 +59,17 @@ async function downloadImage(value, { fetchPage = fetch } = {}) {
         let response;
         for (let redirects = 0; ; redirects++) {
             response = await fetchPage(url.href, { credentials: 'omit', redirect: 'manual', signal: controller.signal,
-                headers: { accept: 'image/*' } });
+                headers: { accept: linked ? '*/*' : 'image/*' } });
             if (![301, 302, 303, 307, 308].includes(response.status)) break;
             await response.body?.cancel();
             if (redirects >= 5 || !response.headers.get('location')) throw failure('download-failed');
             url = imageUrl(new URL(response.headers.get('location'), url).href);
         }
         if (!response.ok) throw failure('download-failed');
-        const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-        if (!Object.hasOwn(types, type) || !response.body) throw failure('not-image');
+        let type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+        // Raw file hosts such as raw.githubusercontent.com serve HTML as plain text.
+        if (type === 'text/plain' && Object.hasOwn(accepted, 'text/html')) type = 'text/html';
+        if (!Object.hasOwn(accepted, type) || !response.body) throw failure('not-image');
         if (Number(response.headers.get('content-length')) > maximumBytes) throw failure('too-large');
         reader = response.body.getReader();
         const chunks = [];
@@ -68,7 +83,7 @@ async function downloadImage(value, { fetchPage = fetch } = {}) {
         }
         if (!size) throw failure('not-image');
         const bytes = Buffer.concat(chunks, size);
-        return { name: filename(url, type), type, data: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) };
+        return { name: filename(url, type, accepted), type, data: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) };
     } finally {
         clearTimeout(timer);
         controller.abort();

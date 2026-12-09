@@ -177,7 +177,7 @@ if (process.isMainFrame && location.protocol !== 'data:') {
         zipParseEntries: (bytes, count) => ipcRenderer.invoke('lowcord:zip-parse', bytes, count),
         zipInflateRaw: (bytes, maxBytes) => ipcRenderer.invoke('lowcord:zip-inflate', bytes, maxBytes),
         downloadMedia: url => ipcRenderer.invoke('lowcord:download-media', url),
-        downloadDroppedImage: url => ipcRenderer.invoke('lowcord:download-dropped-image', url),
+        downloadDroppedImage: (url, kind) => ipcRenderer.invoke('lowcord:download-dropped-image', url, kind === 'file' ? 'file' : undefined),
         paste: plain => ipcRenderer.invoke('lowcord:paste', plain === true),
         reportAccount: name => ipcRenderer.invoke('lowcord:account', name),
         accounts: (action, id) => ipcRenderer.invoke('lowcord:accounts', action, id),

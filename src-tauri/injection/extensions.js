@@ -19,6 +19,7 @@
         { id: "pictureInPicture", title: "Picture-in-picture", description: "Hover a chat video and use the pop-out button, or press Alt+P, to watch in a floating window." },
         { id: "downloadVideos", title: "Download linked videos", description: "Right-click a linked or embedded video to save its media file." },
         { id: "copyMediaLink", title: "Copy media link", description: "Right-click a photo or video to copy its link." },
+        { id: "pasteLinksAsFiles", title: "Paste links as files", description: "Paste links to images, videos, HTML files or PDFs, one or several, to attach the files instead of the links." },
         { id: "copyAllImages", title: "Copy all images", description: "Right-click a message with multiple images to copy them all, then paste to attach them at once." },
         { id: "massDelete", title: "Bulk delete", description: "Delete your messages from a DM, channel, server, or nuke all DMs. Optionally remove your reactions too." },
         { id: "dmQuickReply", title: "DM quick reply", description: "Hover over a DM to read and reply without switching chats." },
@@ -433,8 +434,9 @@
     // ----- Choosing 10 of a larger post ----------------------------------------
     // Discord takes at most 10 files per message. A larger post opens a picker
     // above the composer, built from the thumbnails the lookup already has, so
-    // nothing downloads until the choice is made. Resolves with the chosen
-    // indices in send order, or null to keep the link.
+    // nothing downloads until the choice is made. Resolves with batches of
+    // indices, one message each, in send order: the chosen items, or every
+    // item 10 at a time; null keeps the link.
     const pickLimit = 10;
     let openPicker = null;
     function pickMedia(editor, entry, media) {
@@ -442,7 +444,9 @@
         return new Promise(resolve => {
             const chosen = media.slice(0, pickLimit).map((_, index) => index);
             const count = ui("span", { className: "lowcord-pick-count" });
-            const send = ui("button", { type: "button", className: "lowcord-pick-button lowcord-pick-primary", onClick: () => sendNow() });
+            const send = ui("button", { type: "button", className: "lowcord-pick-button lowcord-pick-primary", onClick: () => sendNow([[...chosen]]) });
+            const batches = [];
+            for (let from = 0; from < media.length; from += pickLimit) batches.push(media.slice(from, from + pickLimit).map((_, offset) => from + offset));
             const items = media.map((item, index) => {
                 const video = item?.type === "video";
                 const thumb = video ? item.poster : item?.src;
@@ -459,10 +463,13 @@
                     ui("span", { className: "lowcord-pick-title" }, `${entry.service} post · `, count),
                     ui("button", { type: "button", className: "lowcord-pick-button lowcord-pick-small", onClick: () => pickRange(0) }, "First 10"),
                     ui("button", { type: "button", className: "lowcord-pick-button lowcord-pick-small", onClick: () => pickRange(media.length - pickLimit) }, "Last 10")),
-                ui("div", { className: "lowcord-pick-detail" }, `It has ${media.length} items and Discord sends up to ${pickLimit}. Numbers show the order they're sent in.`),
+                ui("div", { className: "lowcord-pick-detail" }, `${media.length} items. Discord sends up to ${pickLimit} per message; numbers show the send order.`),
                 ui("div", { className: "lowcord-pick-grid" }, ...items),
                 ui("div", { className: "lowcord-pick-buttons" },
-                    ui("button", { type: "button", className: "lowcord-pick-button", onClick: () => close(null) }, "Cancel"), send));
+                    ui("button", { type: "button", className: "lowcord-pick-button", onClick: () => close(null) }, "Cancel"),
+                    ui("button", { type: "button", className: "lowcord-pick-button", title: `Sends all ${media.length}, ${pickLimit} per message`,
+                        onClick: () => sendNow(batches) }, `Send all in ${batches.length} messages`),
+                    send));
             function render() {
                 items.forEach((button, index) => {
                     const place = chosen.indexOf(index);
@@ -488,12 +495,12 @@
                 openPicker = entry.choose = null;
                 store?.removeChangeListener?.(left);
                 node.remove();
-                resolve(choice?.length ? choice : null);
+                resolve(choice?.[0]?.length ? choice : null);
             }
             // Send from the picker: the composer's own send then waits for
             // the files, so the message goes out with them.
-            function sendNow() {
-                close([...chosen]);
+            function sendNow(choice) {
+                close(choice);
                 const target = composerFor(editor, entry.channelId);
                 if (!target) return;
                 target.focus();
@@ -502,7 +509,7 @@
             const picker = { close };
             openPicker = picker;
             // Enter in the composer sends what is selected.
-            entry.choose = () => close([...chosen]);
+            entry.choose = () => close([[...chosen]]);
             node.addEventListener("keydown", event => {
                 if (event.key === "Escape") { event.stopPropagation(); close(null); }
             });
@@ -514,11 +521,12 @@
     async function preparePhotos(editor, link, entry, post) {
         const { service } = entry;
         let media = post.media;
-        let pick = null;
+        let pick = null, rest = [];
         if (media.length > pickLimit) {
             entry.status.end();
-            pick = await pickMedia(editor, entry, media);
-            if (!pick || videos.get(entry.id) !== entry) return;
+            const batches = await pickMedia(editor, entry, media);
+            if (!batches || videos.get(entry.id) !== entry) return;
+            [pick, ...rest] = batches;
             media = pick.map(index => post.media[index]);
         }
         const count = media.length;
@@ -537,6 +545,9 @@
         else entry.status.update(`Getting ${what}…`, detail);
         let result;
         const slow = photos ? 0 : noteCompression(entry, `Getting ${what}…`);
+        // Later batches download alongside the first, and send once it has.
+        const later = rest.map(batch => window.__LOWCORD_NATIVE__.socialMedia(link, uploadLimit(), enabled("compressVideos"), batch)
+            .catch(() => ({ error: "failed" })));
         try { result = await window.__LOWCORD_NATIVE__.socialMedia(link, uploadLimit(), enabled("compressVideos"), pick ?? undefined); }
         catch { result = { error: "failed" }; }
         finally { clearTimeout(slow); }
@@ -552,7 +563,40 @@
         }
         const attached = files.map(file => anonymousFile(new File([file.data], file.name, { type: file.type })));
         const done = entry.plural ? `${count} ${service} photos` : `${service} ${entry.kind}`;
+        if (later.length) entry.after = () => { entry.after = null; void sendLater(editor, entry, later); };
         await deliver(editor, entry, attached, `${done} attached. ${entry.plural ? "They" : "It"} will be sent instead of the link.`);
+    }
+    // The rest of a post sent in batches: each batch joins the draft once the
+    // previous message has left it, and sends as a message of its own.
+    async function draftCleared(channelId) {
+        for (let waited = 0; waited < 30_000; waited += 100) {
+            if (window.Lowcord.store("SelectedChannelStore")?.getChannelId?.() !== channelId) return false;
+            const size = draftSize(channelId);
+            if (size === 0 || (size === null && waited >= 500)) return true;
+            await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        return false;
+    }
+    async function sendLater(editor, entry, later) {
+        const { service, channelId } = entry;
+        const total = later.length + 1;
+        for (const [index, work] of later.entries()) {
+            const which = `batch ${index + 2} of ${total}`;
+            const status = progress(`Sending the ${service} post, ${which}…`);
+            try {
+                const result = await work;
+                const sent = result?.files;
+                const files = Array.isArray(sent) ? sent.filter(file => file?.data instanceof Uint8Array) : [];
+                if (!files.length || files.length !== sent.length) { toast(`Could not get ${which} of the ${service} post, so the rest was not sent.`, true); return; }
+                const target = await draftCleared(channelId) && composerFor(editor, channelId);
+                if (!target) { toast(`Stopped sending the ${service} post after ${index + 1} of ${total} messages.`, true); return; }
+                const attached = await attachFiles(target, files.map(file => anonymousFile(new File([file.data], file.name, { type: file.type }))), channelId);
+                if (attached !== files.length) { toast(`Only ${attached} of ${files.length} files in ${which} attached, so it was not sent.`, true); return; }
+                target.focus();
+                target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+            } finally { status.end(); }
+        }
+        toast(`${service} post sent in ${total} messages.`);
     }
     const composerVideos = text => {
         const channelId = window.Lowcord.store("SelectedChannelStore")?.getChannelId?.();
@@ -666,7 +710,7 @@
         if (!sent.length) return false;
         const keys = new Set(sent.map(entry => entry.key));
         data.content = links.mapUrls(data.content, value => keys.has(links.parse(value)?.key) ? "" : null).trim();
-        sent.forEach(entry => forgetVideo(entry.id));
+        sent.forEach(entry => { forgetVideo(entry.id); entry.after?.(); });
         return true;
     }
 

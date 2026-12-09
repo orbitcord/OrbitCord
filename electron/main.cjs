@@ -691,9 +691,10 @@ function registerIpc() {
         await traces().set(value);
         return traces().status();
     });
-    ipcMain.handle('lowcord:download-dropped-image', async (event, url) => {
+    ipcMain.handle('lowcord:download-dropped-image', async (event, url, kind) => {
         assertSender(event);
-        try { return await require('./image-drop.cjs').downloadImage(url, { fetchPage: (url, init) => net.fetch(url, init) }); }
+        try { return await require('./image-drop.cjs').downloadImage(url, { fetchPage: (url, init) => net.fetch(url, init),
+            kind: kind === 'file' ? 'file' : undefined }); }
         catch (error) { return { error: error.code ?? 'download-failed' }; }
     });
     // Edit-on-paste: the page arms its editor, then asks for a real paste,

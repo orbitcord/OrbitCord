@@ -105,5 +105,161 @@
             }
         })();
     }, true);
+
+    // ----- Paste links as files ----------------------------------------------
+    // A paste made only of links to files (an .html page, image, video, audio
+    // or PDF), one or several, or copied page HTML that holds only images,
+    // downloads them and attaches them through Discord's own paste handling,
+    // so they show in the composer before sending. Other pastes are left
+    // alone, and links that fail to download paste as text.
+    const fileLink = /\.(?:x?html?|png|apng|jpe?g|jfif|gif|webp|avif|bmp|ico|svg|tiff?|heic|heif|mp4|m4v|webm|mov|mp3|m4a|ogg|oga|wav|flac|pdf)$/i;
+    // Discord sends at most ten attachments in one message.
+    const maximumFiles = 10;
+    function webUrl(value, base) {
+        if (!value || value.length > 16384) return null;
+        let url;
+        try { url = new URL(value, base); } catch { return null; }
+        if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return null;
+        // A GitHub file page is GitHub's own HTML; fetch the file itself.
+        const blob = url.hostname === 'github.com' && /^\/([^/]+)\/([^/]+)\/blob\/(.+)$/.exec(url.pathname);
+        return blob ? new URL(`https://raw.githubusercontent.com/${blob[1]}/${blob[2]}/${blob[3]}`) : url;
+    }
+    function pastedLinks(text) {
+        const values = text?.trim().split(/\s+/).filter(Boolean) ?? [];
+        if (!values.length || values.length > maximumFiles) return null;
+        const links = values.map(value => {
+            const url = webUrl(value);
+            return url && fileLink.test(url.pathname) ? { url: url.href, text: value } : null;
+        });
+        return links.every(Boolean) ? links : null;
+    }
+    // Copied images arrive as page HTML holding only <img> tags, while the
+    // plain text is empty or just their links. Some apps embed each image as
+    // a data: URL, often the only working copy once its link has expired, so
+    // those become files at once with no download; others need their src.
+    const imageTypes = { 'image/png': 'png', 'image/apng': 'apng', 'image/jpeg': 'jpg', 'image/gif': 'gif',
+        'image/webp': 'webp', 'image/avif': 'avif', 'image/bmp': 'bmp', 'image/svg+xml': 'svg' };
+    const maximumHtml = 200 * 1024 * 1024;
+    function embeddedFile(src, name) {
+        const match = /^data:([\w.+/-]+);base64,/i.exec(src);
+        const type = match?.[1].toLowerCase();
+        if (!type || !imageTypes[type]) return null;
+        try {
+            const binary = atob(src.slice(match[0].length).replace(/\s+/g, ''));
+            const bytes = new Uint8Array(binary.length);
+            for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+            const base = (name || 'image').replace(/\.[a-z0-9]{1,5}$/i, '');
+            return new File([bytes], `${base}.${imageTypes[type]}`, { type });
+        } catch { return null; }
+    }
+    function linkName(text) {
+        try { return decodeURIComponent(new URL(text).pathname.split('/').pop()).replace(/[\x00-\x1f\x7f/\\:*?"<>|]/g, '_').slice(0, 180); }
+        catch { return ''; }
+    }
+    function pastedImages(html, text) {
+        if (!html || html.length > maximumHtml) return null;
+        const words = text?.trim().split(/\s+/).filter(Boolean) ?? [];
+        if (words.some(word => !webUrl(word))) return null;
+        const template = document.createElement('template');
+        template.innerHTML = html;
+        // Images alone: no other visible text beside them.
+        if (template.content.textContent.trim().split(/\s+/).some(word => word && !webUrl(word))) return null;
+        const base = template.content.querySelector('base[href]')?.getAttribute('href') || undefined;
+        const images = [...template.content.querySelectorAll('img[src]')];
+        if (!images.length || images.length > maximumFiles) return null;
+        const links = images.map((image, index) => {
+            const src = image.getAttribute('src');
+            const textLink = words.length === images.length ? words[index] : null;
+            if (/^data:/i.test(src)) {
+                const file = embeddedFile(src, textLink ? linkName(textLink) : `image-${index + 1}`);
+                return file && { file, text: textLink ?? '' };
+            }
+            const url = webUrl(src, base);
+            return url && { url: url.href, text: textLink ?? url.href };
+        });
+        return links.every(Boolean) ? links : null;
+    }
+    const pastedText = new WeakSet();
+    function pasteText(editor, text) {
+        const data = new DataTransfer();
+        data.setData('text/plain', text);
+        const paste = new ClipboardEvent('paste', { bubbles: true, cancelable: true, composed: true, clipboardData: data });
+        pastedText.add(paste);
+        editor.dispatchEvent(paste);
+    }
+    const draftSize = channel => {
+        const uploads = window.Lowcord.store('UploadAttachmentStore')?.getUploads?.(channel, 0);
+        return Array.isArray(uploads) ? uploads.length : null;
+    };
+    // Discord's composer keeps only the first file of a paste and drops a
+    // paste that arrives while it is still taking the previous one, so each
+    // file is its own paste, sent once the draft has grown.
+    async function pasteFile(target, file, channel) {
+        const before = draftSize(channel);
+        const data = new DataTransfer();
+        data.items.add(file);
+        target.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, composed: true, clipboardData: data }));
+        if (before === null) { await new Promise(resolve => setTimeout(resolve, 150)); return true; }
+        for (let waited = 0; waited < 1500; waited += 25) {
+            await new Promise(resolve => setTimeout(resolve, 25));
+            if (draftSize(channel) > before) return true;
+        }
+        return false;
+    }
+    window.addEventListener('paste', event => {
+        if (event.defaultPrevented || pastedText.has(event) || event.clipboardData?.files.length
+            || !window.Lowcord.extensions?.enabled('pasteLinksAsFiles') || !window.__LOWCORD_NATIVE__?.downloadDroppedImage) return;
+        const editor = event.target instanceof Element ? event.target.closest('[contenteditable="true"][role="textbox"], textarea') : null;
+        if (!editor?.closest(composerSelector) || editor.closest('[role="dialog"]')) return;
+        const text = event.clipboardData?.getData('text/plain');
+        const links = pastedImages(event.clipboardData?.getData('text/html'), text) ?? pastedLinks(text);
+        const channel = selected();
+        if (!links || !channel || active) return;
+        event.preventDefault(); event.stopImmediatePropagation();
+        const job = { cancelled: false };
+        active = job;
+        const store = window.Lowcord.store('SelectedChannelStore');
+        const changed = () => { if (selected() !== channel) job.cancelled = true; };
+        store?.addChangeListener?.(changed);
+        const asText = failed => {
+            const target = editor.isConnected ? editor : document.querySelector(editorSelector);
+            const text = failed.map(link => link.text).filter(Boolean).join('\n');
+            if (text && target && selected() === channel) pasteText(target, text);
+        };
+        const one = links.length === 1;
+        if (links.some(link => link.url)) toast(one ? 'Downloading file…' : `Downloading ${links.length} files…`);
+        void (async () => {
+            const failed = [];
+            let reason;
+            try {
+                const results = await Promise.all(links.map(link => link.file ? { file: link.file }
+                    : window.__LOWCORD_NATIVE__.downloadDroppedImage(link.url, 'file').catch(() => ({ error: 'download-failed' }))));
+                if (job.cancelled || selected() !== channel) { toast('The files were not attached because you switched chats.', true); return; }
+                for (let index = 0; index < links.length; index++) {
+                    const result = results[index];
+                    if (result?.error) { failed.push(links[index]); reason ??= result.error; continue; }
+                    const target = editor.isConnected ? editor : document.querySelector(editorSelector);
+                    if (!target || job.cancelled) { failed.push(...links.slice(index)); break; }
+                    const file = result.file ?? new File([result.data], result.name, { type: result.type });
+                    let taken = false;
+                    for (let attempt = 0; attempt < 3 && !taken; attempt++) taken = await pasteFile(target, file, channel);
+                    if (!taken) { failed.push(links[index]); reason ??= 'attach-failed'; }
+                }
+                if (failed.length) {
+                    const which = one ? 'that file' : failed.length === links.length ? 'those files' : `${failed.length} of ${links.length} files`;
+                    toast(reason === 'too-large' ? `${one ? 'This file exceeds' : 'Some files exceed'} the 50 MB download limit, so ${one ? 'the link was' : 'their links were'} pasted.`
+                        : reason === 'not-image' ? `OrbitCord can't attach ${which}, so ${one ? 'the link was' : 'the links were'} pasted.`
+                        : `Could not attach ${which}, so ${one ? 'the link was' : 'the links were'} pasted.`, true);
+                }
+            } catch {
+                toast('Could not attach those files, so the links were pasted.', true);
+                failed.splice(0, failed.length, ...links);
+            } finally {
+                if (!job.cancelled && selected() === channel) asText(failed);
+                store?.removeChangeListener?.(changed);
+                if (active === job) active = null;
+            }
+        })();
+    }, true);
     window.Lowcord.imageDrop = { busy: () => Boolean(active) };
 })();
