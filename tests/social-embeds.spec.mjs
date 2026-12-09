@@ -465,8 +465,13 @@ test('a photo carousel downloads every item as a typed file within the per-file 
     const single = await createSocialPosts(tweet([photo('https://pbs.twimg.com/a.jpg')])).socialMedia('https://x.com/s/status/1', 1024 * 1024);
     expect(single.files.map(file => file.name)).toEqual(['x-1.jpg']);
     await expect(createSocialPosts(tweet([photo('https://pbs.twimg.com/page')])).socialMedia('https://x.com/s/status/1', 1024 * 1024)).rejects.toThrow();
-    await expect(createSocialPosts(tweet(Array(11).fill(photo('https://pbs.twimg.com/a.jpg')))).socialMedia('https://x.com/s/status/1', 1024 * 1024))
-        .rejects.toMatchObject({ code: 'too-many' });
+    const eleven = createSocialPosts(tweet([...Array(10).fill(photo('https://pbs.twimg.com/a.jpg')), photo('https://pbs.twimg.com/b')]));
+    await expect(eleven.socialMedia('https://x.com/s/status/1', 1024 * 1024)).rejects.toMatchObject({ code: 'too-many' });
+    // A pick sends only those items, in its order, named by their place in the post.
+    const picked = (await eleven.socialMedia('https://x.com/s/status/1', 1024 * 1024, { pick: [10, 0] })).files;
+    expect(picked.map(({ name, type }) => ({ name, type }))).toEqual([{ name: 'x-1-11.png', type: 'image/png' }, { name: 'x-1-1.jpg', type: 'image/jpeg' }]);
+    for (const pick of [[], [0, 0], [11], [-1], [1.5], Array.from({ length: 11 }, (_, index) => index)])
+        await expect(eleven.socialMedia('https://x.com/s/status/1', 1024 * 1024, { pick })).rejects.toThrow();
     await expect(createSocialPosts(tweet([])).socialMedia('https://x.com/s/status/1', 1024 * 1024)).rejects.toMatchObject({ code: 'not-media' });
 });
 
@@ -966,7 +971,60 @@ test.describe('Videos as files', () => {
         expect(await lastMessage(page)).toMatchObject({ content: '', attachments: [{ id: '0' }] });
     });
 
-    test('the photos toggle and posts over 10 items keep the link', async ({ page }) => {
+    // 12 items: photos, with a video third. Each chosen item downloads as a file.
+    const installBigPost = page => page.evaluate(() => { window.__LOWCORD_NATIVE__ = {
+        socialPost: async () => ({ media: Array.from({ length: 12 }, (_, index) => index === 2
+            ? { type: 'video', src: `${location.origin}/media/sample.mp4`, poster: `${location.origin}/media/sample.png` }
+            : { type: 'image', src: `${location.origin}/media/sample.png` }) }),
+        socialVideo: () => Promise.reject(new Error('must not download a video')),
+        socialMedia: async (url, limit, compress, pick) => {
+            window.mediaPick = pick;
+            return { files: pick.map(index => ({ name: `x-1-${index + 1}.jpg`, type: 'image/jpeg', data: new Uint8Array(4) })) };
+        },
+    }; });
+
+    test('a post over 10 items opens a picker, and only the chosen items download and send', async ({ page }) => {
+        await page.evaluate(() => Lowcord.extensions.set('socialPhotoUpload', true));
+        await installBigPost(page);
+        await page.evaluate(tweet => pasteText(tweet), tweet);
+        const picker = page.getByRole('dialog', { name: 'Choose up to 10 to send' });
+        await expect(picker).toBeVisible();
+        const items = picker.locator('.lowcord-pick-item');
+        await expect(items).toHaveCount(12);
+        await expect(picker.locator('.lowcord-pick-video')).toHaveCount(1);
+        await expect(picker.locator('.lowcord-pick-item[aria-pressed="true"]')).toHaveCount(10);
+        await expect(picker.locator('.lowcord-pick-count')).toHaveText('10 of 10 selected');
+        // Full: an 11th does not join until one leaves.
+        await items.nth(11).click();
+        await expect(items.nth(11)).toHaveAttribute('aria-pressed', 'false');
+        await items.nth(0).click();
+        await items.nth(11).click();
+        await expect(items.nth(11).locator('.lowcord-pick-badge')).toHaveText('10');
+        expect(await page.evaluate(() => window.mediaPick)).toBeUndefined();
+        await picker.getByRole('button', { name: 'Send 10' }).click();
+        await expect(picker).toHaveCount(0);
+        await expect.poll(() => page.evaluate(() => window.sends)).toBe(1);
+        expect(await page.evaluate(() => window.mediaPick)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 11]);
+        const body = await lastMessage(page);
+        expect(body.content).toBe('');
+        expect(body.attachments).toHaveLength(10);
+    });
+
+    test('Enter in the composer sends the picker’s selection; Last 10 picks the end', async ({ page }) => {
+        await page.evaluate(() => Lowcord.extensions.set('socialPhotoUpload', true));
+        await installBigPost(page);
+        await page.evaluate(tweet => pasteText(tweet), tweet);
+        const picker = page.getByRole('dialog', { name: 'Choose up to 10 to send' });
+        await picker.getByRole('button', { name: 'Last 10' }).click();
+        await page.locator('#composer').press('Enter');
+        await expect(picker).toHaveCount(0);
+        await expect.poll(() => page.evaluate(() => window.mediaPick)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+        await expect.poll(() => lastMessage(page)).toMatchObject({ content: '' });
+        expect((await lastMessage(page)).attachments).toHaveLength(10);
+        expect(await page.evaluate(() => window.sends)).toBe(1);
+    });
+
+    test('the photos toggle and a cancelled picker keep the link', async ({ page }) => {
         await page.evaluate(() => Lowcord.extensions.set('socialPhotoUpload', true));
         await page.evaluate(() => { window.__LOWCORD_NATIVE__ = {
             socialPost: async url => ({ media: Array(url.includes('/2') ? 11 : 2).fill({ type: 'image' }) }),
@@ -974,7 +1032,11 @@ test.describe('Videos as files', () => {
             socialMedia: () => Promise.reject(new Error('must not download')),
         }; });
         await page.evaluate(tweet => pasteText(tweet), tweet.replace(/\d+$/, '2'));
-        await expect(page.locator('.lowcord-toast-failure')).toContainText('more than 10 items');
+        const picker = page.getByRole('dialog', { name: 'Choose up to 10 to send' });
+        await picker.getByRole('button', { name: 'Cancel' }).click();
+        await expect(picker).toHaveCount(0);
+        await page.evaluate(() => sendMessage());
+        expect((await lastMessage(page)).content).toMatch(/\/status\/2$/);
         await page.evaluate(() => { document.getElementById('composer').textContent = ''; Lowcord.extensions.set('socialPhotoUpload', false); });
         await page.evaluate(tweet => pasteText(tweet), tweet);
         await page.evaluate(() => sendMessage());

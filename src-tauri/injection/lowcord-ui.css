@@ -304,6 +304,54 @@
 }
 .lowcord-composer-popups > .lowcord-toast-out { pointer-events: none; }
 
+/* Choosing up to 10 items of a larger social post, above the composer. */
+.lowcord-composer-popups > .lowcord-pick {
+    position: relative; display: grid; gap: 10px; box-sizing: border-box; width: min(400px, calc(100vw - 32px)); padding: 14px;
+    border-radius: 14px; pointer-events: auto; transform-origin: right bottom; font: 14px/1.4 var(--font-primary, sans-serif);
+    color: var(--text-normal, #dbdee1); background: var(--background-floating, var(--background-secondary, #2b2d31));
+    box-shadow: 0 0 0 .5px rgb(255 255 255 / .12), 0 12px 32px rgb(0 0 0 / .45);
+}
+.lowcord-pick-head { display: flex; align-items: center; gap: 6px; }
+.lowcord-pick-title { flex: 1; min-width: 0; font-weight: 600; color: var(--header-primary, var(--text-normal, #f2f3f5)); }
+.lowcord-pick-count { font-variant-numeric: tabular-nums; }
+.lowcord-pick-detail { margin-top: -6px; font-size: 12px; line-height: 16px; color: var(--text-muted, #949ba4); }
+.lowcord-pick-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; max-height: 260px; overflow-y: auto; scrollbar-width: thin; }
+.lowcord-pick-item {
+    position: relative; aspect-ratio: 1; padding: 0; border: 0; border-radius: 8px; overflow: hidden; cursor: pointer;
+    background: var(--background-base-lowest, var(--background-tertiary, #1e1f22));
+    transition: opacity .12s ease;
+}
+.lowcord-pick-item img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.lowcord-pick-item::after {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / .06);
+}
+.lowcord-pick-item[aria-pressed="true"]::after { box-shadow: inset 0 0 0 2px var(--brand-500, #5865f2); }
+.lowcord-pick[data-full] .lowcord-pick-item[aria-pressed="false"] { opacity: .4; }
+.lowcord-pick-item:focus-visible { outline: 2px solid var(--brand-500, #5865f2); outline-offset: 2px; }
+.lowcord-pick-badge {
+    position: absolute; top: 4px; right: 4px; display: grid; place-items: center; box-sizing: border-box; width: 20px; height: 20px;
+    border: 1.5px solid rgb(255 255 255 / .85); border-radius: 50%; background: rgb(0 0 0 / .3);
+    font-size: 11px; font-weight: 600; line-height: 1; color: #fff; font-variant-numeric: tabular-nums;
+}
+.lowcord-pick-item[aria-pressed="true"] .lowcord-pick-badge { border-color: var(--brand-500, #5865f2); background: var(--brand-500, #5865f2); }
+.lowcord-pick-video {
+    position: absolute; left: 4px; bottom: 4px; display: grid; place-items: center; width: 20px; height: 20px;
+    border-radius: 50%; background: rgb(0 0 0 / .55); color: #fff;
+}
+.lowcord-pick-video svg { width: 12px; height: 12px; }
+.lowcord-pick-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.lowcord-pick-button {
+    padding: 6px 14px; border: 0; border-radius: 8px; background: var(--background-modifier-hover, rgb(148 155 164 / .12));
+    color: inherit; font: inherit; cursor: pointer;
+}
+.lowcord-pick-button:hover { background: var(--background-modifier-active, rgb(148 155 164 / .2)); }
+.lowcord-pick-button:focus-visible { outline: 2px solid var(--brand-500, #5865f2); outline-offset: 1px; }
+.lowcord-pick-small { padding: 3px 8px; font-size: 12px; }
+.lowcord-pick-primary, .lowcord-pick-primary:hover { background: var(--brand-500, #5865f2); color: #fff; }
+.lowcord-pick-primary:disabled { opacity: .5; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .lowcord-pick-item { transition: none; } }
+
 /* Bulk delete: Discord-native modal with card-radio tiles, recessed footer, and compact progress chip. */
 .lowcord-purge {
     box-sizing: border-box; width: min(384px, calc(100vw - 32px)); max-height: calc(100vh - 32px);

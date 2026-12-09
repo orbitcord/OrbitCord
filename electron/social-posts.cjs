@@ -748,7 +748,8 @@ function createSocialPosts(fetchPage = fetch, cacheOptions, timings, { compress 
         throw Object.assign(new Error('Unsupported link'), { code: 'not-video' });
     }
     // A photo post or carousel as files: every item, in order, each within
-    // Discord's per-file upload limit. Discord takes at most 10 attachments.
+    // Discord's per-file upload limit. Discord takes at most 10 attachments,
+    // so `pick` names which items of a larger post to send, in send order.
     const fileTypes = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4' };
     function sniff(data, declared) {
         const ascii = (start, end) => data.subarray(start, end).toString('latin1');
@@ -759,15 +760,20 @@ function createSocialPosts(fetchPage = fetch, cacheOptions, timings, { compress 
         if (ascii(4, 8) === 'ftyp') return 'video/mp4';
         return fileTypes[declared] ? declared : null;
     }
-    async function socialMedia(value, limit, { compress: shrink = false } = {}) {
+    async function socialMedia(value, limit, { compress: shrink = false, pick = null } = {}) {
         const target = links.parse(value);
         if (!Number.isSafeInteger(limit) || limit < 1024 * 1024 || limit > 1024 ** 3) throw new Error('Invalid limit');
         if (!['reddit', 'instagram', 'twitter'].includes(target?.site)) throw Object.assign(new Error('Unsupported link'), { code: 'not-media' });
+        if (pick !== null && (!Array.isArray(pick) || !pick.length || pick.length > 10 || new Set(pick).size !== pick.length
+            || !pick.every(index => Number.isSafeInteger(index) && index >= 0))) throw new Error('Invalid pick');
         return withPost(target, async post => {
-            const sources = (post?.media ?? []).map(sourceOf);
+            const all = (post?.media ?? []).map(sourceOf);
             // Reddit's own videos are separate DASH streams; those posts go through socialVideo.
-            if (!sources.length || sources.some(source => !source?.url)) throw Object.assign(new Error('Not a media post'), { code: 'not-media' });
-            if (sources.length > 10) throw Object.assign(new Error('Too many files'), { code: 'too-many' });
+            if (!all.length || all.some(source => !source?.url)) throw Object.assign(new Error('Not a media post'), { code: 'not-media' });
+            if (pick?.some(index => index >= all.length)) throw Object.assign(new Error('Post changed'), { code: 'not-media' });
+            const order = pick ?? all.map((_, index) => index);
+            if (order.length > 10) throw Object.assign(new Error('Too many files'), { code: 'too-many' });
+            const sources = order.map(index => all[index]);
             const id = target.site === 'twitter' ? /\/status\/(\d+)/.exec(target.path)?.[1]
                 : target.site === 'instagram' ? /\/(?:p|reel|reels|tv)\/([\w-]+)/.exec(target.path)?.[1]
                 : /\/comments\/(\w+)/.exec(post.url ?? '')?.[1];
@@ -781,6 +787,7 @@ function createSocialPosts(fetchPage = fetch, cacheOptions, timings, { compress 
                 if (!type) throw new Error('Unknown file type');
                 return { data, type };
             });
+            // `index` is the item's place in the post, which its name keeps.
             const fetchFile = async (source, index) => {
                 const { data, type } = await (source.variants?.length > 1
                     ? fitting(source, limit, url => fetchUrl(source, url)) : fetchUrl(source, source.url)).catch(async error => {
@@ -788,10 +795,10 @@ function createSocialPosts(fetchPage = fetch, cacheOptions, timings, { compress 
                     const url = await compressionSource(source.variants?.length ? source.variants : [source.url], limit);
                     return { data: await compressed(url, limit, { headers: { 'user-agent': browser, ...source.headers } }), type: 'video/mp4' };
                 });
-                return { name: `${prefix}${sources.length > 1 ? `-${index + 1}` : ''}.${fileTypes[type]}`, type, data };
+                return { name: `${prefix}${all.length > 1 ? `-${index + 1}` : ''}.${fileTypes[type]}`, type, data };
             };
-            const files = await Promise.all(sources.map((source, index) =>
-                (post.media[index].type === 'video' ? videoDownloads : photoDownloads)(() => fetchFile(source, index))));
+            const files = await Promise.all(sources.map((source, place) =>
+                (post.media[order[place]].type === 'video' ? videoDownloads : photoDownloads)(() => fetchFile(source, order[place]))));
             return { files };
         });
     }

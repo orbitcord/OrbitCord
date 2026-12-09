@@ -154,7 +154,7 @@ if (process.isMainFrame && location.protocol !== 'data:') {
         resolveSocialLink: (url, provider) => ipcRenderer.invoke('lowcord:resolve-social-link', url, provider),
         socialPost: url => ipcRenderer.invoke('lowcord:social-post', url),
         socialVideo: (url, limit, compress) => ipcRenderer.invoke('lowcord:social-video', url, limit, compress === true),
-        socialMedia: (url, limit, compress) => ipcRenderer.invoke('lowcord:social-media', url, limit, compress === true),
+        socialMedia: (url, limit, compress, pick) => ipcRenderer.invoke('lowcord:social-media', url, limit, compress === true, Array.isArray(pick) ? pick : null),
         redgifsSearch: (query, page, options) => ipcRenderer.invoke('lowcord:redgifs-search', query, page, options),
         redgifsPrepare: (key, limit) => ipcRenderer.invoke('lowcord:redgifs-prepare', key, limit),
         redgifsCancel: scope => ipcRenderer.invoke('lowcord:redgifs-cancel', scope),

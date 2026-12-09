@@ -430,24 +430,114 @@
         const attached = files.map(file => anonymousFile(new File([file.data], file.name, { type: file.type })));
         await deliver(editor, entry, attached, `${service} post attached. It will be sent instead of the link.`);
     }
+    // ----- Choosing 10 of a larger post ----------------------------------------
+    // Discord takes at most 10 files per message. A larger post opens a picker
+    // above the composer, built from the thumbnails the lookup already has, so
+    // nothing downloads until the choice is made. Resolves with the chosen
+    // indices in send order, or null to keep the link.
+    const pickLimit = 10;
+    let openPicker = null;
+    function pickMedia(editor, entry, media) {
+        openPicker?.close(null);
+        return new Promise(resolve => {
+            const chosen = media.slice(0, pickLimit).map((_, index) => index);
+            const count = ui("span", { className: "lowcord-pick-count" });
+            const send = ui("button", { type: "button", className: "lowcord-pick-button lowcord-pick-primary", onClick: () => sendNow() });
+            const items = media.map((item, index) => {
+                const video = item?.type === "video";
+                const thumb = video ? item.poster : item?.src;
+                const button = ui("button", { type: "button", className: "lowcord-pick-item", onClick: () => toggle(index) },
+                    thumb ? ui("img", { src: thumb, alt: "", loading: "lazy", decoding: "async", draggable: "false" }) : null,
+                    video ? ui("span", { className: "lowcord-pick-video", "aria-hidden": "true" }, svg("M8 5.14v13.72a1 1 0 0 0 1.52.85l11-6.86a1 1 0 0 0 0-1.7l-11-6.86A1 1 0 0 0 8 5.14Z")) : null,
+                    ui("span", { className: "lowcord-pick-badge", "aria-hidden": "true" }));
+                button.dataset.kind = video ? "Video" : "Photo";
+                return button;
+            });
+            const pickRange = from => { chosen.splice(0, chosen.length, ...media.slice(from, from + pickLimit).map((_, offset) => from + offset)); render(); };
+            const node = ui("div", { className: "lowcord-pick", role: "dialog", "aria-label": `Choose up to ${pickLimit} to send` },
+                ui("div", { className: "lowcord-pick-head" },
+                    ui("span", { className: "lowcord-pick-title" }, `${entry.service} post · `, count),
+                    ui("button", { type: "button", className: "lowcord-pick-button lowcord-pick-small", onClick: () => pickRange(0) }, "First 10"),
+                    ui("button", { type: "button", className: "lowcord-pick-button lowcord-pick-small", onClick: () => pickRange(media.length - pickLimit) }, "Last 10")),
+                ui("div", { className: "lowcord-pick-detail" }, `It has ${media.length} items and Discord sends up to ${pickLimit}. Numbers show the order they're sent in.`),
+                ui("div", { className: "lowcord-pick-grid" }, ...items),
+                ui("div", { className: "lowcord-pick-buttons" },
+                    ui("button", { type: "button", className: "lowcord-pick-button", onClick: () => close(null) }, "Cancel"), send));
+            function render() {
+                items.forEach((button, index) => {
+                    const place = chosen.indexOf(index);
+                    button.setAttribute("aria-pressed", String(place >= 0));
+                    button.setAttribute("aria-label", `${button.dataset.kind} ${index + 1}${place >= 0 ? `, sent ${place + 1} of ${chosen.length}` : ""}`);
+                    button.lastChild.textContent = place >= 0 ? String(place + 1) : "";
+                });
+                node.toggleAttribute("data-full", chosen.length >= pickLimit);
+                count.textContent = `${chosen.length} of ${pickLimit} selected`;
+                send.textContent = chosen.length ? `Send ${chosen.length}` : "Send";
+                send.disabled = !chosen.length;
+            }
+            function toggle(index) {
+                const place = chosen.indexOf(index);
+                if (place >= 0) chosen.splice(place, 1);
+                else if (chosen.length < pickLimit) chosen.push(index);
+                render();
+            }
+            const store = window.Lowcord.store("SelectedChannelStore");
+            const left = () => { if (store?.getChannelId?.() !== entry.channelId) close(null); };
+            function close(choice) {
+                if (openPicker !== picker) return;
+                openPicker = entry.choose = null;
+                store?.removeChangeListener?.(left);
+                node.remove();
+                resolve(choice?.length ? choice : null);
+            }
+            // Send from the picker: the composer's own send then waits for
+            // the files, so the message goes out with them.
+            function sendNow() {
+                close([...chosen]);
+                const target = composerFor(editor, entry.channelId);
+                if (!target) return;
+                target.focus();
+                target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+            }
+            const picker = { close };
+            openPicker = picker;
+            // Enter in the composer sends what is selected.
+            entry.choose = () => close([...chosen]);
+            node.addEventListener("keydown", event => {
+                if (event.key === "Escape") { event.stopPropagation(); close(null); }
+            });
+            store?.addChangeListener?.(left);
+            render();
+            mountComposerPopup(node);
+        });
+    }
     async function preparePhotos(editor, link, entry, post) {
         const { service } = entry;
-        const count = post.media.length;
-        const photos = post.media.every(item => item.type === "image");
+        let media = post.media;
+        let pick = null;
+        if (media.length > pickLimit) {
+            entry.status.end();
+            pick = await pickMedia(editor, entry, media);
+            if (!pick || videos.get(entry.id) !== entry) return;
+            media = pick.map(index => post.media[index]);
+        }
+        const count = media.length;
+        const photos = media.every(item => item.type === "image");
         const many = count > 1;
         entry.kind = photos ? (many ? "photos" : "photo") : "carousel";
         const these = many ? `One of the ${service} ${photos ? "photos" : "carousel items"} is` : `This ${service} photo is`;
-        // Discord takes at most 10 files per message.
-        if (count > 10) { toast(`This ${service} post has more than 10 items, so the link will be sent.`, true); return; }
         entry.video = true;
         entry.plural = many && photos;
         entry.count = count;
         const what = photos ? (many ? `${count} ${service} photos` : `the ${service} photo`) : `the ${service} carousel with ${count} items`;
+        const detail = `${many ? "They" : "It"} will be sent instead of the link.`;
+        // The checking status closed when the picker opened.
+        if (pick) entry.status = progress(`Getting ${what}…`, detail);
         if (entry.announce) entry.announce();
-        else entry.status.update(`Getting ${what}…`, `${many ? "They" : "It"} will be sent instead of the link.`);
+        else entry.status.update(`Getting ${what}…`, detail);
         let result;
         const slow = photos ? 0 : noteCompression(entry, `Getting ${what}…`);
-        try { result = await window.__LOWCORD_NATIVE__.socialMedia(link, uploadLimit(), enabled("compressVideos")); }
+        try { result = await window.__LOWCORD_NATIVE__.socialMedia(link, uploadLimit(), enabled("compressVideos"), pick ?? undefined); }
         catch { result = { error: "failed" }; }
         finally { clearTimeout(slow); }
         if (videos.get(entry.id) !== entry || result?.error === "not-media") return;
@@ -491,6 +581,7 @@
             return;
         }
         event.preventDefault(); event.stopImmediatePropagation();
+        waiting.forEach(entry => entry.choose?.());
         if (waiting.some(entry => entry.held)) return;
         // Image posts are still being checked here; only a confirmed video
         // download is announced.
