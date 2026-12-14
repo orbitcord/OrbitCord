@@ -475,6 +475,41 @@ test('a photo carousel downloads every item as a typed file within the per-file 
     await expect(createSocialPosts(tweet([])).socialMedia('https://x.com/s/status/1', 1024 * 1024)).rejects.toMatchObject({ code: 'not-media' });
 });
 
+test('TikTok video links download HD or step down to SD, fall back to fix providers, and support photo posts', async () => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+    const posts = createSocialPosts(async (url, init) => {
+        if (url.startsWith('https://www.tikwm.com/api/?url=')) {
+            const target = decodeURIComponent(new URL(url).searchParams.get('url'));
+            if (target.includes('/t/short1')) return jsonResponse({ code: 0, data: {
+                id: '7106594312292453675', title: 'frogs', create_time: 1654632929,
+                digg_count: 10, comment_count: 2, share_count: 1, play_count: 99,
+                author: { nickname: 'TikTok', unique_id: 'tiktok', avatar: 'https://p16.tiktokcdn.com/av.jpg' },
+                origin_cover: 'https://p16.tiktokcdn.com/cover.jpg',
+                hdplay: 'https://v16.tiktokcdn.com/hd.mp4', play: 'https://v16.tiktokcdn.com/sd.mp4',
+            } });
+            if (target.includes('/video/222')) return jsonResponse({ code: -1, msg: 'rate limited' });
+            if (target.includes('/photo/333')) return jsonResponse({ code: 0, data: {
+                id: '333', title: 'slides', author: { nickname: 'A', unique_id: 'a' },
+                images: ['https://p16.tiktokcdn.com/1.jpg', 'https://p16.tiktokcdn.com/2.jpg'],
+            } });
+        }
+        if (url === 'https://tnktok.com/@u/video/222') return new Response(
+            '<meta property="og:title" content="User (@u)"><meta property="og:video" content="https://tnktok.com/generate/video/222.mp4">',
+            { headers: { 'content-type': 'text/html' } });
+        if (url === 'https://v16.tiktokcdn.com/hd.mp4') return new Response(null, { status: 503 });
+        if (url === 'https://v16.tiktokcdn.com/sd.mp4') return new Response(init.method === 'HEAD' ? null : 'ftyp-sd', { headers: { 'content-type': 'video/mp4', 'content-length': '7' } });
+        if (url === 'https://tnktok.com/generate/video/222.mp4') return new Response(init.method === 'HEAD' ? null : 'ftyp-tnk', { headers: { 'content-type': 'video/mp4', 'content-length': '8' } });
+        if (url === 'https://p16.tiktokcdn.com/1.jpg' || url === 'https://p16.tiktokcdn.com/2.jpg') return new Response(jpeg, { headers: { 'content-type': 'image/jpeg' } });
+        return new Response('missing', { status: 404 });
+    });
+    const short = await posts.socialVideo('https://vm.tiktok.com/short1/', 10 * 1024 * 1024);
+    expect([short.name, short.type, Buffer.from(short.data).toString()]).toEqual(['tiktok-7106594312292453675.mp4', 'video/mp4', 'ftyp-sd']);
+    const fallback = await posts.socialVideo('https://www.tiktok.com/@u/video/222', 10 * 1024 * 1024);
+    expect([fallback.name, fallback.type, Buffer.from(fallback.data).toString()]).toEqual(['tiktok-222.mp4', 'video/mp4', 'ftyp-tnk']);
+    const photos = (await posts.socialMedia('https://www.tiktok.com/@a/photo/333', 10 * 1024 * 1024)).files;
+    expect(photos.map(({ name, type }) => ({ name, type }))).toEqual([{ name: 'tiktok-333-1.jpg', type: 'image/jpeg' }, { name: 'tiktok-333-2.jpg', type: 'image/jpeg' }]);
+});
+
 test('a GIF post’s MP4 becomes a looping GIF within the size limit', async ({ page }) => {
     await page.goto('/extensions');
     await page.waitForFunction(() => window.fixtureReady);

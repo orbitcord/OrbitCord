@@ -55,7 +55,7 @@ test("photo uploads require opt-in and extension choices persist", async ({ page
     const state = await page.evaluate(() => Lowcord.extensions.state);
     expect(state).toMatchObject({
         anonymiseFileNames: true, voiceMessages: true, quickReply: true, clickReply: true, cleanUrls: true, silentTyping: true, noTracking: true,
-        youtubeAdblock: true, musicEmbeds: true, socialEmbeds: true, socialCards: true, redditVideoUpload: true, instagramVideoUpload: true, twitterVideoUpload: true,
+        youtubeAdblock: true, musicEmbeds: true, socialEmbeds: true, socialCards: true, redditVideoUpload: true, instagramVideoUpload: true, twitterVideoUpload: true, tiktokVideoUpload: true,
         socialPhotoUpload: false });
     expect(Object.entries(state).every(([id, value]) => value === !["socialPhotoUpload", "fullQualityImages", "readAll", "onlineFriendCount", "autocorrect", "translate"].includes(id))).toBe(true);
     await page.evaluate(() => window.__lowcordOpenSettings("extensions"));

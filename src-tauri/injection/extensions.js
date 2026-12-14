@@ -36,7 +36,8 @@
         { id: "redditVideoUpload", title: "Reddit videos as files", description: "Upload linked Reddit videos as files, with sound." },
         { id: "instagramVideoUpload", title: "Instagram Reels as files", description: "Upload linked Instagram Reels and videos as files." },
         { id: "twitterVideoUpload", title: "X videos as files", description: "Upload linked X videos as files." },
-        { id: "socialPhotoUpload", defaultEnabled: false, title: "Photos and carousels as files", description: "Upload linked Instagram, Reddit and X photos or carousels as files." },
+        { id: "tiktokVideoUpload", title: "TikTok videos as files", description: "Upload linked TikTok videos as files." },
+        { id: "socialPhotoUpload", defaultEnabled: false, title: "Photos and carousels as files", description: "Upload linked Instagram, Reddit, X and TikTok photos or carousels as files." },
         { id: "splitMessages", title: "Split long messages", description: "Send messages over the length limit as several messages." },
         { id: "commandPalette", title: "Command palette", description: "Press ⌘⇧K or Ctrl+Shift+K to jump to any chat or run any OrbitCord action." },
         { id: "tabs", title: "Tabs", description: "Keep chats, threads, messages and pages open as tabs in the top bar. Save sets of tabs as workspaces." },
@@ -234,7 +235,7 @@
     // attachments through Discord's own uploader, so it sends like any file;
     // the send hook drops the link. Each draft is tracked per channel and
     // post, so the same link can wait unsent in several DMs at once.
-    const videoToggles = { reddit: "redditVideoUpload", instagram: "instagramVideoUpload", twitter: "twitterVideoUpload" };
+    const videoToggles = { reddit: "redditVideoUpload", instagram: "instagramVideoUpload", twitter: "twitterVideoUpload", tiktok: "tiktokVideoUpload" };
     const videos = new Map();
     const draftId = (channelId, key) => `${channelId}:${key}`;
     function forgetVideo(id) {

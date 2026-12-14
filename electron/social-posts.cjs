@@ -573,7 +573,34 @@ function createSocialPosts(fetchPage = fetch, cacheOptions, timings, { compress 
         });
     }
 
-    const fetchers = { twitter, bluesky, reddit, instagram, pixiv };
+    async function tikwm(target) {
+        const { code, msg, data } = await json(`https://www.tikwm.com/api/?url=${encodeURIComponent(target.canonical)}&hd=1`);
+        if (code !== 0 || !data) throw new Error(msg || 'Post not found');
+        const user = data.author ?? {};
+        const isPhoto = Array.isArray(data.images) && data.images.length > 0;
+        const urls = [...new Set([data.hdplay, data.play].filter(Boolean))];
+        const mediaItems = isPhoto
+            ? data.images.map(url => image(url))
+            : urls.length ? [xVideo(urls, data.origin_cover || data.cover)] : [];
+        if (!mediaItems.length || mediaItems.some(item => !item)) throw new Error('Missing media');
+        const canonical = user.unique_id && data.id
+            ? `https://www.tiktok.com/@${user.unique_id}/${isPhoto ? 'photo' : 'video'}/${data.id}`
+            : target.canonical;
+        return base(target, {
+            url: canonical, text: text(data.title),
+            author: { name: user.nickname || user.unique_id, handle: user.unique_id && `@${user.unique_id}`,
+                url: user.unique_id && `https://www.tiktok.com/@${user.unique_id}`, avatar: proxy(user.avatar) },
+            created: data.create_time ? data.create_time * 1000 : null,
+            stats: { likes: number(data.digg_count), comments: number(data.comment_count), reposts: number(data.share_count), views: number(data.play_count) },
+            media: mediaItems,
+        });
+    }
+    const tiktokSources = [['tikwm', tikwm], ['tiktok-providers', generic, false]];
+    async function tiktok(target) {
+        return attempt(tiktokSources, target);
+    }
+
+    const fetchers = { twitter, bluesky, reddit, instagram, tiktok, pixiv };
     async function get(value) {
         const target = links.parse(value);
         if (!target) throw new Error('Unsupported link');
@@ -708,7 +735,10 @@ function createSocialPosts(fetchPage = fetch, cacheOptions, timings, { compress 
             const declared = await size(url).catch(() => null);
             if (declared > limit) continue;
             try { return await fetchOne(url); }
-            catch (error) { if (declared || error.code !== 'too-large' || index === urls.length - 1) throw error; }
+            catch (error) {
+                const retryNext = index < urls.length - 1 && ((!declared && error.code === 'too-large') || error.status >= 500);
+                if (!retryNext) throw error;
+            }
         }
         throw Object.assign(new Error('Too large'), { code: 'too-large' });
     }
@@ -722,6 +752,7 @@ function createSocialPosts(fetchPage = fetch, cacheOptions, timings, { compress 
             if (!source?.url) throw Object.assign(new Error('Not a video post'), { code: 'not-video' });
             const id = target.site === 'twitter' ? /\/status\/(\d+)/.exec(target.path)?.[1]
                 : target.site === 'reddit' ? /\/comments\/(\w+)/.exec(post.url ?? '')?.[1]
+                : target.site === 'tiktok' ? (/\/(?:video|photo)\/(\d+)/.exec(post.url ?? '')?.[1] ?? /\/(?:video|photo)\/(\d+)/.exec(target.path)?.[1] ?? /\/t\/([\w-]+)/.exec(target.path)?.[1])
                 : /\/(?:p|reel|reels|tv)\/([\w-]+)/.exec(target.path)?.[1];
             const name = `${target.site === 'twitter' ? 'x' : target.site}-${id ?? 'video'}`;
             if (source.original) {
@@ -744,7 +775,7 @@ function createSocialPosts(fetchPage = fetch, cacheOptions, timings, { compress 
             if (error.code === 'not-video') return singleVideo(target, limit, shrink);
             throw error;
         });
-        if (target?.site === 'instagram' || target?.site === 'twitter') return singleVideo(target, limit, shrink);
+        if (target?.site === 'instagram' || target?.site === 'twitter' || target?.site === 'tiktok') return singleVideo(target, limit, shrink);
         throw Object.assign(new Error('Unsupported link'), { code: 'not-video' });
     }
     // A photo post or carousel as files: every item, in order, each within
@@ -763,7 +794,7 @@ function createSocialPosts(fetchPage = fetch, cacheOptions, timings, { compress 
     async function socialMedia(value, limit, { compress: shrink = false, pick = null } = {}) {
         const target = links.parse(value);
         if (!Number.isSafeInteger(limit) || limit < 1024 * 1024 || limit > 1024 ** 3) throw new Error('Invalid limit');
-        if (!['reddit', 'instagram', 'twitter'].includes(target?.site)) throw Object.assign(new Error('Unsupported link'), { code: 'not-media' });
+        if (!['reddit', 'instagram', 'twitter', 'tiktok'].includes(target?.site)) throw Object.assign(new Error('Unsupported link'), { code: 'not-media' });
         if (pick !== null && (!Array.isArray(pick) || !pick.length || pick.length > 10 || new Set(pick).size !== pick.length
             || !pick.every(index => Number.isSafeInteger(index) && index >= 0))) throw new Error('Invalid pick');
         return withPost(target, async post => {
@@ -776,6 +807,7 @@ function createSocialPosts(fetchPage = fetch, cacheOptions, timings, { compress 
             const sources = order.map(index => all[index]);
             const id = target.site === 'twitter' ? /\/status\/(\d+)/.exec(target.path)?.[1]
                 : target.site === 'instagram' ? /\/(?:p|reel|reels|tv)\/([\w-]+)/.exec(target.path)?.[1]
+                : target.site === 'tiktok' ? (/\/(?:video|photo)\/(\d+)/.exec(post.url ?? '')?.[1] ?? /\/(?:video|photo)\/(\d+)/.exec(target.path)?.[1] ?? /\/t\/([\w-]+)/.exec(target.path)?.[1])
                 : /\/comments\/(\w+)/.exec(post.url ?? '')?.[1];
             const prefix = `${target.site === 'twitter' ? 'x' : target.site}-${id ?? 'post'}`;
             const fetchUrl = (source, url) => mirrored(url, async candidate => {
