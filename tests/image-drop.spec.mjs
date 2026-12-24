@@ -228,3 +228,67 @@ test('images embedded in copied HTML attach without downloading their expired li
     expect(await page.evaluate(() => names)).toEqual(['a.png', 'b.png']);
     expect(await page.evaluate(() => window.pastedText)).toBeUndefined();
 });
+// Records what each attached file holds, to compare with the copied original.
+async function recordFiles(page) {
+    await page.evaluate(() => { window.files = [];
+        document.querySelector('textarea').addEventListener('paste', async event => {
+            const file = event.clipboardData.files[0];
+            if (file) files.push({ name: file.name, type: file.type, size: file.size });
+        }); });
+}
+const sampleVideo = page => page.evaluate(async () => {
+    const bytes = new Uint8Array(await (await fetch('/media/sample.mp4')).arrayBuffer());
+    let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte);
+    return { size: bytes.length, base64: btoa(binary) };
+});
+test('a copied video embedded in page HTML attaches as a video file', async ({ page }) => {
+    await recordFiles(page);
+    const { size, base64 } = await sampleVideo(page);
+    // Browsers copy a video shown on a page as an <img> holding its bytes.
+    expect(await paste(page, '', `<meta charset='utf-8'><html><head></head><body><img src="data:video/mp4;base64,${base64}"></body></html>`)).toBe(true);
+    await done(page);
+    expect(await paste(page, 'https://v.example/walk.mov?s=1', `<video src="data:video/quicktime;codecs=avc1;base64,${base64}"></video>`)).toBe(true);
+    await done(page, 2);
+    expect(await page.evaluate(() => files)).toEqual([
+        { name: 'video-1.mp4', type: 'video/mp4', size }, { name: 'walk.mov', type: 'video/quicktime', size }]);
+    expect(await page.evaluate(() => calls)).toEqual([]);
+});
+test('copied video tags download their source; blob videos and captions paste normally', async ({ page }) => {
+    expect(await paste(page, '', '<base href="https://site.example/a/"><video poster="p.jpg"><source src="clip.mp4"><source src="clip.webm">Your browser cannot play this. <img src="x.png"></video>')).toBe(true);
+    await done(page);
+    expect(await page.evaluate(() => calls)).toEqual(['file:https://site.example/a/clip.mp4']);
+    expect(await paste(page, '', '<video src="blob:https://site.example/id"></video>')).toBe(false);
+    expect(await paste(page, 'A caption', '<p>A caption</p><video src="https://cdn.example/clip.mp4"></video>')).toBe(false);
+});
+test('a pasted video that takes a while to compress attaches once with no failure message', async ({ page }) => {
+    const { base64 } = await sampleVideo(page);
+    await page.evaluate(() => {
+        // Stands in for video-compression.js: takes the file, then pastes its result.
+        let busy = false; const replayed = new WeakSet(); window.taken = 0;
+        Lowcord.videoCompression = { busy: () => busy, ignore: () => {} };
+        const uploads = []; const store = Lowcord.store;
+        Lowcord.store = name => name === 'UploadAttachmentStore' ? { getUploads: () => uploads } : store(name);
+        const editor = document.querySelector('textarea');
+        editor.addEventListener('paste', event => { if (event.clipboardData.files.length) uploads.push(event.clipboardData.files[0]); });
+        window.addEventListener('paste', event => {
+            const file = event.clipboardData.files[0];
+            if (!file || replayed.has(event)) return;
+            event.preventDefault(); event.stopImmediatePropagation(); window.taken++;
+            if (busy) return;
+            busy = true;
+            setTimeout(() => {
+                const data = new DataTransfer(); data.items.add(file);
+                const replay = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data });
+                replayed.add(replay); editor.dispatchEvent(replay); busy = false;
+            }, 2500);
+        }, true);
+    });
+    const html = `<img src="data:video/mp4;base64,${base64}">`;
+    expect(await paste(page, '', html)).toBe(true);
+    // A second paste meanwhile says so instead of vanishing.
+    expect(await paste(page, '', html)).toBe(true);
+    await expect(page.locator('.lowcord-toast').last()).toContainText('still being attached');
+    await done(page);
+    expect(await page.evaluate(() => taken)).toBe(1);
+    await expect(page.locator('.lowcord-toast', { hasText: 'Could not attach' })).toHaveCount(0);
+});

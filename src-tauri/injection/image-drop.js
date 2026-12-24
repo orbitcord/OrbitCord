@@ -108,10 +108,10 @@
 
     // ----- Paste links as files ----------------------------------------------
     // A paste made only of links to files (an .html page, image, video, audio
-    // or PDF), one or several, or copied page HTML that holds only images,
-    // downloads them and attaches them through Discord's own paste handling,
-    // so they show in the composer before sending. Other pastes are left
-    // alone, and links that fail to download paste as text.
+    // or PDF), one or several, or copied page HTML that holds only images
+    // and videos, downloads them and attaches them through Discord's own paste
+    // handling, so they show in the composer before sending. Other pastes are
+    // left alone, and links that fail to download paste as text.
     const fileLink = /\.(?:x?html?|png|apng|jpe?g|jfif|gif|webp|avif|bmp|ico|svg|tiff?|heic|heif|mp4|m4v|webm|mov|mp3|m4a|ogg|oga|wav|flac|pdf)$/i;
     // Discord sends at most ten attachments in one message.
     const maximumFiles = 10;
@@ -133,45 +133,54 @@
         });
         return links.every(Boolean) ? links : null;
     }
-    // Copied images arrive as page HTML holding only <img> tags, while the
-    // plain text is empty or just their links. Some apps embed each image as
-    // a data: URL, often the only working copy once its link has expired, so
-    // those become files at once with no download; others need their src.
-    const imageTypes = { 'image/png': 'png', 'image/apng': 'apng', 'image/jpeg': 'jpg', 'image/gif': 'gif',
-        'image/webp': 'webp', 'image/avif': 'avif', 'image/bmp': 'bmp', 'image/svg+xml': 'svg' };
+    // Copied images and videos arrive as page HTML holding only their tags,
+    // while the plain text is empty or just their links. Some apps embed each
+    // one as a data: URL, often the only working copy once its link has
+    // expired, so those become files at once with no download; others need
+    // their src. A copied video can be an <img> with a video data: URL.
+    const embeddedTypes = { 'image/png': 'png', 'image/apng': 'apng', 'image/jpeg': 'jpg', 'image/gif': 'gif',
+        'image/webp': 'webp', 'image/avif': 'avif', 'image/bmp': 'bmp', 'image/svg+xml': 'svg',
+        'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/x-m4v': 'm4v' };
     const maximumHtml = 200 * 1024 * 1024;
     function embeddedFile(src, name) {
-        const match = /^data:([\w.+/-]+);base64,/i.exec(src);
+        const match = /^data:([\w.+/-]+)(?:;[^,;]*)*;base64,/i.exec(src);
         const type = match?.[1].toLowerCase();
-        if (!type || !imageTypes[type]) return null;
+        if (!type || !embeddedTypes[type]) return null;
         try {
             const binary = atob(src.slice(match[0].length).replace(/\s+/g, ''));
             const bytes = new Uint8Array(binary.length);
             for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-            const base = (name || 'image').replace(/\.[a-z0-9]{1,5}$/i, '');
-            return new File([bytes], `${base}.${imageTypes[type]}`, { type });
+            const base = (name || type.split('/')[0]).replace(/\.[a-z0-9]{1,5}$/i, '');
+            return new File([bytes], `${base}.${embeddedTypes[type]}`, { type });
         } catch { return null; }
     }
     function linkName(text) {
         try { return decodeURIComponent(new URL(text).pathname.split('/').pop()).replace(/[\x00-\x1f\x7f/\\:*?"<>|]/g, '_').slice(0, 180); }
         catch { return ''; }
     }
-    function pastedImages(html, text) {
+    function pastedMedia(html, text) {
         if (!html || html.length > maximumHtml) return null;
         const words = text?.trim().split(/\s+/).filter(Boolean) ?? [];
         if (words.some(word => !webUrl(word))) return null;
         const template = document.createElement('template');
         template.innerHTML = html;
-        // Images alone: no other visible text beside them.
+        // A video names its file itself or in a <source>. Anything else inside
+        // is fallback for browsers without video, not part of the paste.
+        for (const video of template.content.querySelectorAll('video')) {
+            const src = video.getAttribute('src') || video.querySelector('source[src]')?.getAttribute('src');
+            if (src) video.setAttribute('src', src);
+            video.replaceChildren();
+        }
+        // Media alone: no other visible text beside it.
         if (template.content.textContent.trim().split(/\s+/).some(word => word && !webUrl(word))) return null;
         const base = template.content.querySelector('base[href]')?.getAttribute('href') || undefined;
-        const images = [...template.content.querySelectorAll('img[src]')];
-        if (!images.length || images.length > maximumFiles) return null;
-        const links = images.map((image, index) => {
-            const src = image.getAttribute('src');
-            const textLink = words.length === images.length ? words[index] : null;
+        const media = [...template.content.querySelectorAll('img[src], video[src]')];
+        if (!media.length || media.length > maximumFiles) return null;
+        const links = media.map((element, index) => {
+            const src = element.getAttribute('src');
+            const textLink = words.length === media.length ? words[index] : null;
             if (/^data:/i.test(src)) {
-                const file = embeddedFile(src, textLink ? linkName(textLink) : `image-${index + 1}`);
+                const file = embeddedFile(src, textLink ? linkName(textLink) : `${/^data:video\//i.test(src) ? 'video' : 'image'}-${index + 1}`);
                 return file && { file, text: textLink ?? '' };
             }
             const url = webUrl(src, base);
@@ -191,20 +200,30 @@
         const uploads = window.Lowcord.store('UploadAttachmentStore')?.getUploads?.(channel, 0);
         return Array.isArray(uploads) ? uploads.length : null;
     };
+    // Metadata removal and compression take a pasted file, work on it, then
+    // paste the result themselves. A video can keep them busy for minutes.
+    const preparing = () => Boolean(window.Lowcord.privacy?.busy?.() || window.Lowcord.videoCompression?.busy?.());
+    const prepared = async () => { while (preparing()) await new Promise(resolve => setTimeout(resolve, 50)); };
     // Discord's composer keeps only the first file of a paste and drops a
     // paste that arrives while it is still taking the previous one, so each
     // file is its own paste, sent once the draft has grown.
     async function pasteFile(target, file, channel) {
+        await prepared();
+        if (selected() !== channel) return false;
         const before = draftSize(channel);
         const data = new DataTransfer();
         data.items.add(file);
         target.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, composed: true, clipboardData: data }));
+        // Those hooks report their own failures; pasting a file they took
+        // again would attach it twice.
+        const handedOver = preparing();
+        if (handedOver) await prepared();
         if (before === null) { await new Promise(resolve => setTimeout(resolve, 150)); return true; }
         for (let waited = 0; waited < 1500; waited += 25) {
             await new Promise(resolve => setTimeout(resolve, 25));
             if (draftSize(channel) > before) return true;
         }
-        return false;
+        return handedOver;
     }
     window.addEventListener('paste', event => {
         if (event.defaultPrevented || pastedText.has(event) || event.clipboardData?.files.length
@@ -212,10 +231,13 @@
         const editor = event.target instanceof Element ? event.target.closest('[contenteditable="true"][role="textbox"], textarea') : null;
         if (!editor?.closest(composerSelector) || editor.closest('[role="dialog"]')) return;
         const text = event.clipboardData?.getData('text/plain');
-        const links = pastedImages(event.clipboardData?.getData('text/html'), text) ?? pastedLinks(text);
+        const links = pastedMedia(event.clipboardData?.getData('text/html'), text) ?? pastedLinks(text);
         const channel = selected();
-        if (!links || !channel || active) return;
+        if (!links || !channel) return;
+        // Embedded media has no link to paste instead.
+        if (active && !links.some(link => link.file)) return;
         event.preventDefault(); event.stopImmediatePropagation();
+        if (active) { toast('Other files are still being attached. Paste again when they finish.', true); return; }
         const job = { cancelled: false };
         active = job;
         const store = window.Lowcord.store('SelectedChannelStore');

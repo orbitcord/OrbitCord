@@ -859,7 +859,7 @@
                 h('h2', { id: `lowcord-privacy-group-${label.replace(/ /g, '-')}` }, label), h('div', { className: 'lowcord-privacy-list' }, ...names.map(row)))),
             error ? h('p', { role: 'alert', className: 'lowcord-privacy-note is-error' }, error) : null);
     }
-    window.Lowcord.privacy = { get state() { return { ...state }; }, set, eventName, SettingsPanel,
+    window.Lowcord.privacy = { get state() { return { ...state }; }, busy: () => preparing, set, eventName, SettingsPanel,
         get queue() { return queue; }, attachAccount, attach, report, count: (name, amount) => report.add(name, amount), walkAwayChanged,
         lock, lockNow, logOut, shortcutText, shortcutFrom, get locked() { return Boolean(lockEl); }, setPasscode, checkPasscode };
     const ready = () => {
